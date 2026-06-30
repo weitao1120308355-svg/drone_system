@@ -1,0 +1,163 @@
+"""
+Flask 路由和 Socket.IO 事件处理
+"""
+
+import os
+
+from flask import render_template, request, send_from_directory, jsonify
+
+from vp.llm import simple_markdown
+from vp.logging_config import setup_logger
+logger = setup_logger()
+
+# 全局占位符，由 register() 填充
+_app = None
+_socketio = None
+
+
+def register(app, socketio):
+    global _app, _socketio
+    _app = app
+    _socketio = socketio
+
+    # 延迟导入 stream_service（避免循环导入）
+    from vp.streaming import stream_service
+
+    @app.route('/')
+    def home():
+        return render_template('index5.html')
+
+    @app.route('/snapshots/<path:path>')
+    def serve_snapshots(path):
+        # snapshots 在项目根目录，用 cwd() 获取绝对路径
+        snapshots_dir = os.path.join(os.getcwd(), 'snapshots')
+        return send_from_directory(snapshots_dir, path)
+
+    @app.route('/snapshots')
+    def snapshots_page():
+        return render_template('snapshots.html')
+
+    @app.route('/api/snapshots')
+    def api_get_snapshots():
+        snapshots_dir = 'snapshots'
+        logger.debug("api_get_snapshots cwd=%s snapshots_dir=%s exists=%s",
+                     os.getcwd(), snapshots_dir, os.path.exists(snapshots_dir))
+        if not os.path.exists(snapshots_dir):
+            return jsonify({'sessions': []})
+
+        sessions = []
+        for session_id in os.listdir(snapshots_dir):
+            session_path = os.path.join(snapshots_dir, session_id)
+            if not os.path.isdir(session_path):
+                continue
+
+            has_conclusion = os.path.exists(os.path.join(session_path, 'conclusion.md'))
+
+            events = []
+            for item_name in os.listdir(session_path):
+                item_path = os.path.join(session_path, item_name)
+                if os.path.isdir(item_path) and item_name.startswith('itemsID_'):
+                    parts = item_name.replace('itemsID_', '').split('-')
+                    event_id = parts[0] if parts else item_name
+                    timestamp = '-'.join(parts[1:]) if len(parts) > 1 else ''
+
+                    has_analyze = os.path.exists(os.path.join(item_path, 'analyze_results.md'))
+
+                    events.append({
+                        'id': event_id,
+                        'timestamp': timestamp,
+                        'folder': item_name,
+                        'has_analyze': has_analyze,
+                        'images': [f'{i}.jpg' for i in range(1, 5)],
+                    })
+
+            sessions.append({
+                'id': session_id,
+                'event_count': len(events),
+                'has_conclusion': has_conclusion,
+                'events': events,
+            })
+
+        sessions.sort(key=lambda x: x['id'], reverse=True)
+        return jsonify({'sessions': sessions})
+
+    @app.route('/api/snapshots/<session_id>')
+    def api_get_session(session_id):
+        session_path = os.path.join('snapshots', session_id)
+        if not os.path.exists(session_path):
+            return jsonify({'error': 'Session not found'}), 404
+
+        result = {
+            'id': session_id,
+            'events': [],
+            'conclusion': None,
+        }
+
+        conclusion_path = os.path.join(session_path, 'conclusion.md')
+        if os.path.exists(conclusion_path):
+            with open(conclusion_path, 'r', encoding='utf-8') as f:
+                conclusion_content = f.read()
+            result['conclusion'] = simple_markdown(conclusion_content)
+
+        for item_name in os.listdir(session_path):
+            item_path = os.path.join(session_path, item_name)
+            if not os.path.isdir(item_path) or not item_name.startswith('itemsID_'):
+                continue
+
+            event = {
+                'folder': item_name,
+                'images': [],
+                'analyze': None,
+            }
+
+            for i in range(1, 5):
+                img_path = os.path.join(item_path, f'{i}.jpg')
+                if os.path.exists(img_path):
+                    event['images'].append(f'{session_id}/{item_name}/{i}.jpg')
+
+            analyze_path = os.path.join(item_path, 'analyze_results.md')
+            if os.path.exists(analyze_path):
+                with open(analyze_path, 'r', encoding='utf-8') as f:
+                    analyze_content = f.read()
+                event['analyze'] = simple_markdown(analyze_content)
+
+            result['events'].append(event)
+
+        return jsonify(result)
+
+    # ==================== Socket.IO 事件 ====================
+
+    @socketio.on('connect')
+    def handle_connect():
+        client_id = request.sid
+        stream_service.handle_connect(client_id)
+        socketio.emit('connection_status', {
+            'status': 'connected',
+            'client_id': request.sid,
+        })
+
+    @socketio.on('disconnect')
+    def handle_disconnect():
+        client_id = request.sid
+        stream_service.handle_disconnect(client_id)
+        socketio.emit('connection_closed', {'client_id': client_id}, room=client_id)
+
+    @socketio.on('drone_info')
+    def drone_info(data):
+        client_id = request.sid
+        stream_service.drone_info(data, client_id)
+
+    @socketio.on('start_stream')
+    def handle_start_stream(data):
+        client_id = request.sid
+        stream_service.handle_start_stream(data, client_id)
+        socketio.emit('stream_started', {'client_id': client_id}, room=client_id)
+
+    @socketio.on('stop_stream')
+    def handle_stop_stream(data):
+        client_id = request.sid
+        if client_id in stream_service.active_streams:
+            socketio.emit('stream_stopping', {'client_id': client_id}, room=client_id)
+            stream_service.handle_stop_stream(data, client_id)
+
+    logger.info("Web 路由注册完成")

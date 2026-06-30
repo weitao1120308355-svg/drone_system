@@ -1,0 +1,35 @@
+# Python cache / build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Logs and runtime outputs
+*.log
+runs/
+snapshots/
+video_results/
+img_for_analyze/
+
+# Local/editor/assistant settings
+.vscode/
+.claude/settings.local.json
+
+# Large local assets / model binaries / video inputs
+model_bin/
+LLM_vedio/
+video_bin/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# OS files
+.DS_Store
+Thumbs.db
