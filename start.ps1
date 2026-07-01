@@ -30,6 +30,13 @@ $env:VP_DETECT_MODEL = "model_bin\best_batch8.engine"
 $env:VP_SEG_MODEL = "model_bin\best-seg.engine"
 
 # =========================
+# RTSP decode backend
+# =========================
+# "cv2"  = 走 cv2.VideoCapture + FFmpeg (默认, 兼容原有行为)
+# "pyav" = 走 PyAV, 可感知损坏帧、多线程解码 (需要 `pip install av`)
+$env:VP_RTSP_BACKEND = "cv2"
+
+# =========================
 # LLM / Ollama config
 # =========================
 # Default: disabled. Set to "true" only when Ollama and LangChain dependencies are ready.

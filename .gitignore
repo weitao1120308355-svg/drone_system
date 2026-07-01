@@ -39,3 +39,6 @@ start.local.ps1
 
 # Timestamped experimental backups
 vp_main*_[0-9]*.py
+
+# Local template overrides with real endpoints
+templates/index*.local.html

@@ -1,7 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python -c ':*)"
+      "Bash(python -c ':*)",
+      "Bash(curl -sL https://raw.githubusercontent.com/ultralytics/ultralytics/main/ultralytics/data/loaders.py -o /tmp/loaders.py)",
+      "Bash(curl -s \"https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py\" -o /tmp/yolov5_dataloaders.py)",
+      "Bash(curl -sL https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py)",
+      "Bash(curl -sL https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py -o /tmp/dataloaders.py)",
+      "Bash(curl -s https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py)"
     ]
   }
 }

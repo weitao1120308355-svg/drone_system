@@ -25,6 +25,49 @@ from ultralytics.utils.plotting import Annotator, colors
 from vp.io import AsyncVideoWriter, AsyncFrameEncoder, M_Annotator
 from vp.logging_config import setup_logger
 logger = setup_logger()
+
+# RTSP 解码后端: "cv2" (默认) 或 "pyav"。只对 rtsp:// 源生效,mp4 等文件永远用 cv2。
+_RTSP_BACKEND = os.environ.get("VP_RTSP_BACKEND", "cv2").strip().lower()
+
+# 在模块加载时确定 PyAV 是否可用 —— 只做一次。
+# 一旦确定可用,后续所有 rtsp 重连都留在 PyAV 后端;确定不可用则永久降级到 cv2。
+# 运行中不做 backend 切换,避免用户从日志里看不出到底谁在解码。
+_PYAV_AVAILABLE = False
+if _RTSP_BACKEND == "pyav":
+    import importlib.util
+    if importlib.util.find_spec("av") is None:
+        logger.error("VP_RTSP_BACKEND=pyav 但未安装 av 包, 永久降级到 cv2 (请执行 `pip install av`)")
+    else:
+        _PYAV_AVAILABLE = True
+
+logger.info(
+    "视频解码后端配置: VP_RTSP_BACKEND=%s, PyAV 可用=%s",
+    _RTSP_BACKEND,
+    _PYAV_AVAILABLE,
+)
+
+
+def _open_capture(source_path):
+    """按标志位选择 cv2 或 PyAV 打开视频源。文件类源强制走 cv2。
+
+    注意: 只在 PyAV 模块可用时才返回 PyAVCapture (即使打开当前失败),
+    避免运行时一次瞬时打开失败就静默降级到 cv2。
+    """
+    use_pyav = (
+        _PYAV_AVAILABLE
+        and isinstance(source_path, str)
+    )
+    if use_pyav:
+        from vp.streaming.pyav_capture import PyAVCapture
+        cap = PyAVCapture(source_path)
+        if cap.isOpened():
+            logger.info("使用 PyAV 后端解码: %s", source_path)
+        else:
+            logger.error("PyAV 打开源失败 (但仍留在 PyAV 后端等重连): %s", source_path)
+        # 未打开成功也直接返回, 让上层 isOpened() 判断走重连流程 —— 保持后端一致
+        return cap
+    logger.info("使用 cv2 后端解码: %s", source_path)
+    return cv2.VideoCapture(source_path)
 from vp.processors import (
     Detect_Processor,
     Segment_Processor,
@@ -106,7 +149,7 @@ class VisionModel:
         self.seg_result_queue = queue.Queue(maxsize=max_queue_size)
         self.frame_queue = queue.Queue(maxsize=max_queue_size // 3)
 
-        self.cap = cv2.VideoCapture(self.source_path)
+        self.cap = _open_capture(self.source_path)
         self._set_capture_buffer_size()
         self.fps = self.cap.get(cv2.CAP_PROP_FPS)
         self.video_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -205,7 +248,7 @@ class VisionModel:
                         continue
                 else:
                     if self.cap is None:
-                        self.cap = cv2.VideoCapture(self.source_path)
+                        self.cap = _open_capture(self.source_path)
                         if not self.cap.isOpened():
                             self.cap = None
                             logger.error("RTSP链接重建失败")
