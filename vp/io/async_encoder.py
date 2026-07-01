@@ -14,7 +14,7 @@ class AsyncFrameEncoder:
     def __init__(self, client_id, stream_service, max_queue_size=30, mode='MP4', fps=30):
         self.client_id = client_id
         self.stream_service = stream_service  # 持有引用，emit 时延迟获取 socketio
-        self.queue = queue.Queue()
+        self.queue = queue.Queue(maxsize=max_queue_size)
         self.running = True
         self.mode = mode
         self.interval = 1 / fps
@@ -43,6 +43,7 @@ class AsyncFrameEncoder:
                 cur_fps = 1 / ((time.time() + 0.0001) - last_update_time)
                 fps_sum += cur_fps
                 loop_times += 1
+                cur_time = str(time.time())
 
                 # 延迟获取 socketio（避免初始化时为 None）
                 socketio = getattr(self.stream_service, '_socketio', None)
@@ -53,6 +54,7 @@ class AsyncFrameEncoder:
                         'fps': cur_fps,
                         'Speed': speed,
                         'avgSpeed': avg_speed,
+                        'cur_time': cur_time,
                         'items_info': items_info,
                     }, room=self.client_id)
                 else:
@@ -76,15 +78,19 @@ class AsyncFrameEncoder:
         logger.info("视频编码/发送平均FPS: %.2f", fps_sum / loop_times if loop_times else 0)
 
     def send_process(self, speed, avg_speed, processed_frame, items_info):
+        item = (speed, avg_speed, processed_frame, items_info)
         try:
-            self.queue.put((speed, avg_speed, processed_frame, items_info))
+            self.queue.put_nowait(item)
             return True
         except queue.Full:
             try:
-                self.queue.get()
-                self.queue.put((speed, avg_speed, processed_frame, items_info))
+                self.queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self.queue.put_nowait(item)
                 return True
-            except Exception:
+            except queue.Full:
                 return False
         except Exception:
             return False

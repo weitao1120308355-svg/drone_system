@@ -33,3 +33,9 @@ video_bin/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local overrides with real credentials
+start.local.ps1
+
+# Timestamped experimental backups
+vp_main*_[0-9]*.py

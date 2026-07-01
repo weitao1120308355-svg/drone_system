@@ -11,6 +11,11 @@ import threading
 import time
 from collections import defaultdict
 
+os.environ.setdefault(
+    "OPENCV_FFMPEG_CAPTURE_OPTIONS",
+    "rtsp_transport;tcp|stimeout;5000000|max_delay;500000",
+)
+
 import cv2
 import numpy as np
 import torch
@@ -18,7 +23,6 @@ from ultralytics.data.augment import LetterBox
 from ultralytics.utils.plotting import Annotator, colors
 
 from vp.io import AsyncVideoWriter, AsyncFrameEncoder, M_Annotator
-from vp.llm import LLM_Analyzer
 from vp.logging_config import setup_logger
 logger = setup_logger()
 from vp.processors import (
@@ -103,11 +107,12 @@ class VisionModel:
         self.frame_queue = queue.Queue(maxsize=max_queue_size // 3)
 
         self.cap = cv2.VideoCapture(self.source_path)
+        self._set_capture_buffer_size()
         self.fps = self.cap.get(cv2.CAP_PROP_FPS)
         self.video_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         self.video_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        fourcc = cv2.VideoWriter_fourcc(*'avc1')
         write_fps = 24
         self.async_writer = AsyncVideoWriter(
             local_video_path,
@@ -120,7 +125,9 @@ class VisionModel:
         self.async_encoder = AsyncFrameEncoder(
             client_id,
             self.stream_service,
-            max_queue_size * 5,
+            60,
+            mode=self.source_path[:4],
+            fps=self.fps,
         )
 
         self.snapshoter = SnapshotReasoner(
@@ -150,6 +157,12 @@ class VisionModel:
         self.item_save = set()
 
         self.first_process = True
+
+    def _set_capture_buffer_size(self):
+        try:
+            self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        except Exception:
+            pass
 
     def __call__(self):
         threads = []
@@ -191,10 +204,22 @@ class VisionModel:
                         time.sleep(0.016)
                         continue
                 else:
+                    if self.cap is None:
+                        self.cap = cv2.VideoCapture(self.source_path)
+                        if not self.cap.isOpened():
+                            self.cap = None
+                            logger.error("RTSP链接重建失败")
+                        else:
+                            self._set_capture_buffer_size()
+                        time.sleep(1)
+                        continue
+
                     ret, frame = self.cap.read()
                     if not ret:
-                        logger.error("RTSP读取失败, 尝试重新读取")
-                        time.sleep(2)
+                        logger.error("RTSP读取失败, 释放并尝试重建连接")
+                        self.cap.release()
+                        self.cap = None
+                        time.sleep(1)
                         continue
                     frame_data = {'frame': frame, 'frame_idx': frame_idx}
                     if not self.frame_queue.full():

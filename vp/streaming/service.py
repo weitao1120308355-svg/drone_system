@@ -10,15 +10,26 @@ import time
 from vp.llm import LLM_Analyzer
 from vp.logging_config import setup_logger
 logger = setup_logger()
-from vp.streaming.trans_video import trans_video
+
+
+def _env_bool(name, default=False):
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() not in {"0", "false", "no", "off", "disable", "disabled"}
+
+
 from vp.streaming.vision_model import VisionModel
 
 
 class StreamService:
     def __init__(self):
         self.active_streams = {}
+        self.connect_num = 0
+        self.video_transfer_enable = _env_bool('VP_VIDEO_TRANSFER_ENABLE', False)
         self.analyzer = LLM_Analyzer()
         self._socketio = None  # 由 web 层设置
+        self._stream_meta = {}
     def set_socketio(self, socketio):
         """由 web 层注入 socketio 实例，避免循环导入"""
         self._socketio = socketio
@@ -26,6 +37,8 @@ class StreamService:
     def handle_start_stream(self, data, client_id):
         rtsp_url = data.get('rtsp_url') or os.getenv('VP_DEFAULT_VIDEO')
         task_name = data.get('wayName')
+        device_id = data.get('device_id')
+        start_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time()))
 
         if rtsp_url is None:
             logger.error("缺少RTSP地址；请在前端填写地址或设置 VP_DEFAULT_VIDEO")
@@ -48,6 +61,7 @@ class StreamService:
 
         if client_id in self.active_streams:
             self.active_streams[client_id]['stop_event'].set()
+            self._stream_meta.pop(client_id, None)
             time.sleep(0.5)
 
         stop_event = threading.Event()
@@ -71,19 +85,28 @@ class StreamService:
                 'relativeAltitude': 50,
             },
         }
+        self._stream_meta[client_id] = {
+            'job_id': video_id,
+            'start_time': start_time,
+            'task_name': task_name,
+            'device_id': device_id,
+        }
 
     def _process_rtsp_stream(self, rtsp_url, client_id, local_video_path, task_name):
-        if not self.analyzer.hold_on:
+        if self.analyzer.enable and not self.analyzer.hold_on:
             self.analyzer.hold_on = True
 
         if task_name is None:
             task_name = "交安设施巡查变焦-8倍"
 
-        zoom_factor = int(task_name[-2])
+        try:
+            zoom_factor = int(task_name[-2])
+        except (TypeError, ValueError, IndexError):
+            zoom_factor = 8
 
         seg = False
         detect = True
-        pil = False
+        pil = True
 
         vmodel = VisionModel(
             source_path=rtsp_url,
@@ -104,6 +127,7 @@ class StreamService:
 
         if client_id in self.active_streams:
             del self.active_streams[client_id]
+            self._stream_meta.pop(client_id, None)
 
         self.analyzer.add_client(client_id)   #添加LLM推理id  这里如果满足数量条件就可以直接启动推理
         self.analyzer.active_streams_num = len(self.active_streams)  #更新流数量
@@ -115,17 +139,22 @@ class StreamService:
 
 
     def handle_connect(self, client_id):
-        logger.info("客户端连接, id: %s", client_id)
+        self.connect_num += 1
+        logger.info("客户端连接, id: %s, 当前连接数量: %d", client_id, self.connect_num)
 
 
     def handle_disconnect(self, client_id):
-        
-        logger.info("客户端断开: %s", client_id)
+
+        self.connect_num = max(0, self.connect_num - 1)
+        logger.info("客户端断开: %s, 当前连接数量: %d", client_id, self.connect_num)
         if client_id in self.active_streams:
             self.active_streams[client_id]['stop_event'].set()
             time.sleep(2)
             del self.active_streams[client_id]
+            self._stream_meta.pop(client_id, None)
             self.analyzer.active_streams_num = len(self.active_streams)  #更新流数量
+
+        logger.info("当前推理视频流数量: %d", len(self.active_streams))
 
 
 
@@ -152,21 +181,32 @@ class StreamService:
             self.active_streams[client_id]['drone_info'] = drone_info
 
     def handle_stop_stream(self, data, client_id):
-
-
+        logger.info("接收到stop_stream命令, 视频推理停止")
+        meta = self._stream_meta.get(client_id, {})
+        video_id = data.get('jobId') or meta.get('job_id')
 
         if client_id in self.active_streams:
             self.active_streams[client_id]['stop_event'].set()
-            time.sleep(2)
-            del self.active_streams[client_id]
-            self.analyzer.active_streams_num = len(self.active_streams)  #更新流数量
 
-
-        video_id = data.get('jobId')
         time.sleep(1)
-        logger.info("视频传输开始")
-        #trans_video(video_id)
-        logger.info("视频传输完成")
+        if self.video_transfer_enable:
+            logger.info("视频传输开始")
+            from vp.streaming.trans_video import trans_video
+            trans_video(video_id, local_save_dir=os.getenv('VP_VIDEO_RESULTS_DIR', "video_results"))
+            logger.info("视频传输完成")
+        else:
+            logger.info("视频传输已禁用: VP_VIDEO_TRANSFER_ENABLE=false")
+
+        socketio = getattr(self, '_socketio', None)
+        if socketio is not None:
+            socketio.emit('video_finished', {
+                'client_id': client_id,
+                'job_id': video_id,
+                'start_time': meta.get('start_time'),
+                'task_name': meta.get('task_name'),
+                'device_id': meta.get('device_id'),
+            }, room=client_id)
+        self._stream_meta.pop(client_id, None)
 
 
 # 全局单例

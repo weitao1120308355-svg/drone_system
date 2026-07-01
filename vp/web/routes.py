@@ -160,4 +160,8 @@ def register(app, socketio):
             socketio.emit('stream_stopping', {'client_id': client_id}, room=client_id)
             stream_service.handle_stop_stream(data, client_id)
 
+    @socketio.on('keepalive')
+    def keepalive(data):
+        pass
+
     logger.info("Web 路由注册完成")

@@ -2,7 +2,7 @@
 BYTETracker - 基于 YOLOv8 的多目标追踪器
 """
 
-from typing import List
+from typing import List, Optional
 
 import numpy as np
 
@@ -25,7 +25,7 @@ class BYTETracker:
         self.kalman_filter = self.get_kalmanfilter_WH()
         self.reset_id()
 
-    def update(self, results, img: np.ndarray | None = None, feats: np.ndarray | None = None) -> np.ndarray:
+    def update(self, results, img: Optional[np.ndarray] = None, feats: Optional[np.ndarray] = None) -> np.ndarray:
         self.frame_id += 1
         activated_stracks = []
         refind_stracks = []
@@ -145,7 +145,7 @@ class BYTETracker:
     def get_kalmanfilter_WH(self) -> KalmanFilterXYWH:
         return KalmanFilterXYWH()
 
-    def init_track(self, results, img: np.ndarray | None = None) -> List[STrack]:
+    def init_track(self, results, img: Optional[np.ndarray] = None) -> List[STrack]:
         if len(results) == 0:
             return []
         bboxes = results.xywhr if hasattr(results, "xywhr") else results.xywh

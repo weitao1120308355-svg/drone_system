@@ -17,9 +17,9 @@ class Detect_Processor:
     def __init__(self):
         self.model_path = os.getenv(
             'VP_DETECT_MODEL',
-            r"runs\detect\train61\weights\best_batch8.engine",
+            r"model_bin\best_batch8.engine",
         )
-        self.model = YOLO(self.model_path)
+        self.model = YOLO(self.model_path, task='detect')
         self.tracker_process = Custom_Tracker()
         self.det_interval = 1
         self.cur_frame_idx = 0

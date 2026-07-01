@@ -10,24 +10,42 @@ import threading
 import time
 from io import BytesIO
 
-from langchain.messages import HumanMessage
-from langchain_ollama import ChatOllama
-from PIL import Image
-
 from vp.llm.markdown import extract_info
 from vp.logging_config import setup_logger
 logger = setup_logger()
 
 
-class LLM_Analyzer:
-    def __init__(self):
+def _env_bool(name, default=True):
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() not in {"0", "false", "no", "off", "disable", "disabled"}
 
-        self.llm = ChatOllama(
-            model=os.getenv("VP_OLLAMA_MODEL", "qwen3.5:9b"),
-            temperature=0.1,
-            num_ctx=16384,
-            reasoning=False
-        )
+
+class LLM_Analyzer:
+    def __init__(self, enable=None):
+        self.enable = _env_bool("VP_LLM_ENABLE", True) if enable is None else bool(enable)
+        self.llm = None
+        if self.enable:
+            try:
+                from langchain.messages import HumanMessage
+            except ModuleNotFoundError:
+                from langchain_core.messages import HumanMessage
+            from langchain_ollama import ChatOllama
+            from PIL import Image
+
+            self.HumanMessage = HumanMessage
+            self.Image = Image
+            self.llm = ChatOllama(
+                model=os.getenv("VP_OLLAMA_MODEL", "qwen3.5:9b"),
+                temperature=0.1,
+                num_ctx=16384,
+                reasoning=False
+            )
+        else:
+            self.HumanMessage = None
+            self.Image = None
+            logger.info("LLM 分析模块已禁用: VP_LLM_ENABLE=false")
 
         self.base_dir = "snapshots"
         self.base_prompt_dir = "prompt_template"
@@ -38,18 +56,26 @@ class LLM_Analyzer:
 
         self.active_streams_num = 0   #当前实时推理流数量
 
-        self.enable = True
         self.hold_on = False    # 控制是否暂时挂起推理
 
         # 启动子线程
-        self.thread = threading.Thread(target=self.worker, daemon=True)
-        self.thread.start()
+        self.thread = None
+        if self.enable:
+            self.thread = threading.Thread(target=self.worker, daemon=True)
+            self.thread.start()
 
     def infer(self, u_prompt: str, img_path=None, write_to_file=None):
         """
         支持单张或多张图片
         支持流式写入文件(如果指定了 write_to_file)
         """
+        if not self.enable:
+            logger.info("LLM 分析模块已禁用，跳过推理")
+            if write_to_file:
+                with open(write_to_file, 'w', encoding='utf-8') as f:
+                    f.write("")
+            return ""
+
         total_start = time.time()
 
         # 1. 准备 prompt + 图片（base64）
@@ -60,7 +86,7 @@ class LLM_Analyzer:
             content = [{"type": "text", "text": u_prompt}]
             paths = img_path if isinstance(img_path, list) else [img_path]
             for p in paths:
-                pil_image = Image.open(p)
+                pil_image = self.Image.open(p)
                 b64 = self.convert_to_base64(pil_image)
                 content.append({
                     "type": "image_url",
@@ -68,7 +94,7 @@ class LLM_Analyzer:
                 })
         prepare_time = time.time() - prepare_start
 
-        human_message = [HumanMessage(content=content)]  # 必须列表
+        human_message = [self.HumanMessage(content=content)]  # 必须列表
 
         # 打开文件用于流式写入（如果指定了）
         file_handle = None
@@ -328,6 +354,10 @@ class LLM_Analyzer:
         """
         增加 client, 必须要先添加 client, 才能开始 LLM 推理
         """
+        if not self.enable:
+            logger.info("LLM 分析模块已禁用，跳过 client_id=%s", client_id)
+            self.add_processed_client(client_id)
+            return
         self.client_queue.put(client_id)
 
     def add_processed_client(self, client_id):

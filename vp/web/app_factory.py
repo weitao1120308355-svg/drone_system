@@ -29,7 +29,7 @@ def create_app():
     app.root_path = root_dir
     app.config['SECRET_KEY'] = 'secret'
 
-    socketio = SocketIO(app, async_mode='threading', cors_allowed_origins="*")
+    socketio = SocketIO(app, async_mode='threading', cors_allowed_origins="*", ping_timeout=20)
 
     # 延迟导入避免循环依赖
     from vp.streaming import stream_service
