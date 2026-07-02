@@ -127,17 +127,6 @@ class VisionModel:
 
         self.fps_monitor = RollingAverage(fps)
 
-        # 相机内参
-        self._fx = 5.6 * (1920 / 8.59)
-        self._fy = 5.6 * (1080 / 6.44)
-        self._cx = 1920 / 2
-        self._cy = 1080 / 2
-        self._K = np.array([
-            [self._fx, 0, self._cx],
-            [0, self._fy, self._cy],
-            [0, 0, 1],
-        ])
-        self._K_inv = np.linalg.inv(self._K)
 
         self.source_path = source_path
         self.client_id = client_id
@@ -156,7 +145,7 @@ class VisionModel:
         self.video_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
         fourcc = cv2.VideoWriter_fourcc(*'avc1')
-        write_fps = 24
+        write_fps = self._get_mapping_fps()
         self.async_writer = AsyncVideoWriter(
             local_video_path,
             fourcc,
