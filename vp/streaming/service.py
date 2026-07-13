@@ -38,6 +38,15 @@ class StreamService:
         rtsp_url = data.get('rtsp_url') or os.getenv('VP_DEFAULT_VIDEO')
         task_name = data.get('wayName')
         device_id = data.get('device_id')
+
+        #获取机库高度偏差
+        if data.get('height_bias') is not None:
+            height_bias = data.get('height_bias')
+        else:
+            height_bias = 12
+
+
+
         start_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time()))
 
         if rtsp_url is None:
@@ -68,7 +77,7 @@ class StreamService:
 
         thread = threading.Thread(
             target=self._process_rtsp_stream,
-            args=(rtsp_url, client_id, local_video_path, task_name),
+            args=(rtsp_url, client_id, local_video_path, task_name, height_bias),
             daemon=True,
         )
         thread.start()
@@ -92,7 +101,7 @@ class StreamService:
             'device_id': device_id,
         }
 
-    def _process_rtsp_stream(self, rtsp_url, client_id, local_video_path, task_name):
+    def _process_rtsp_stream(self, rtsp_url, client_id, local_video_path, task_name, height_bias):
         if self.analyzer.enable and not self.analyzer.hold_on:
             self.analyzer.hold_on = True
 
@@ -118,6 +127,7 @@ class StreamService:
             seg=seg,
             detect=detect,
             zoom_factor=zoom_factor,
+            height_bias=height_bias,
         )
         threads = vmodel()
 

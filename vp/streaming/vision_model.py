@@ -75,7 +75,15 @@ from vp.processors import (
     SnapshotReasoner,
 )
 from vp.utils import RollingAverage, f2w_matrix, location_judge, velocity_caculate
-from vp.utils.coord_velocity_experiment import (
+
+# from vp.utils.coord_velocity_experiment import (
+#     calculate_velocity,
+#     get_box_ground_point,
+#     pixel_to_world,
+# )
+
+#大疆无人机专用
+from vp.utils.coord_transform_m4td import (
     calculate_velocity,
     get_box_ground_point,
     pixel_to_world,
@@ -97,6 +105,7 @@ class VisionModel:
         pil=True,
         ocr=False,
         zoom_factor=8,
+        height_bias=12,
         img_root="img_for_analyze",
     ):
         self.img_root = img_root
@@ -120,7 +129,7 @@ class VisionModel:
         self.save_count = 1
         self.task_name = task_name
         self.zoom_factor = zoom_factor
-        self.height_bias = 12
+        self.height_bias = height_bias
         self.avg_speed = 0
         self.local_video_path = local_video_path
         self.pil = pil
@@ -174,7 +183,7 @@ class VisionModel:
         self.frame_storage_num = 20
         self.max_history_age = 30.0
         self.last_valid_speed = {}
-        self.direction_edge_margin = 0.4  # 距离边缘超过此比例才算安全
+        self.direction_edge_margin = 0.2  # 距离边缘超过此比例才算安全
         self.min_direction_frames = 3  # 用于判断方向的最少帧数
         self.gc_interval = 10.0
 
@@ -879,13 +888,21 @@ class VisionModel:
     def _pixel_to_world(self, pixel_xy, drone_info=None):
         if drone_info is None:
             drone_info = self._get_drone_info()
+        # return pixel_to_world(
+        #     pixel_xy,
+        #     drone_info,
+        #     self.zoom_factor,
+        #     img_size=(self.video_width, self.video_height),
+        #     height_bias=self.height_bias,
+        # )
         return pixel_to_world(
             pixel_xy,
             drone_info,
-            self.zoom_factor,
+            total_zoom=self.zoom_factor,
             img_size=(self.video_width, self.video_height),
             height_bias=self.height_bias,
         )
+    
 
     def _f2w_matrix(self, fig_locs, Zw, theta):
         return f2w_matrix(fig_locs, Zw, theta)

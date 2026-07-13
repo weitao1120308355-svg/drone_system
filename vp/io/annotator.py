@@ -16,8 +16,12 @@ class M_Annotator(Annotator):
     def __init__(self, im, line_width=None, font_size=None, font="Arial.ttf", pil=False, example="abc"):
         super().__init__(im, line_width, font_size, font, pil, example)
         self.font_size = font_size
+        #初始化当前图片的宽高：
+        self.img_height, self.img_width = im.shape[:2]
 
     def update_img(self, im, pil):
+        #获取当前图片的宽高
+        self.img_height, self.img_width = im.shape[:2]
         if pil:
             self.im = Image.fromarray(im)
             if self.im.mode not in {"RGB", "RGBA"}:
@@ -62,7 +66,9 @@ class M_Annotator(Annotator):
                 if p1[0] > self.im.size[0] - max_width:
                     p1 = self.im.size[0] - max_width, p1[1]
 
-                if box[2] + max_width > 1920:
+                #确定文本的位置是否超出屏幕右边界
+                #只需要判断是否超出图像右边界 box_xyxy 左上右下坐标
+                if box[2] + max_width > self.img_weight:
                     x = int(box[0] - max_width - txt_padding)
                 else:
                     x = int(box[2]) + txt_padding
@@ -75,10 +81,10 @@ class M_Annotator(Annotator):
                 x1, y1 = bg_top_left
                 x2, y2 = bg_bottom_right
 
-                x1 = np.clip(x1, 0, 1920 - 1)
-                x2 = np.clip(x2, 0, 1920 - 1)
-                y1 = np.clip(y1, 0, 1080 - 1)
-                y2 = np.clip(y2, 0, 1080 - 1)
+                x1 = np.clip(x1, 0, self.img_weight - 1)
+                x2 = np.clip(x2, 0, self.img_weight - 1)
+                y1 = np.clip(y1, 0, self.img_height - 1)
+                y2 = np.clip(y2, 0, self.img_height - 1)
 
                 if not constant_info_flag:
                     bg_width = x2 - x1
@@ -114,7 +120,7 @@ class M_Annotator(Annotator):
             if text:
                 y = int(box[1]) + txt_padding
 
-                if box[2] + max_width > 1920:
+                if box[2] + max_width > self.img_weight:
                     x = int(box[0] - max_width - txt_padding)
                 else:
                     x = int(box[2]) + txt_padding
@@ -125,10 +131,10 @@ class M_Annotator(Annotator):
                 x1, y1 = bg_top_left
                 x2, y2 = bg_bottom_right
 
-                x1 = np.clip(x1, 0, 1920 - 1)
-                x2 = np.clip(x2, 0, 1920 - 1)
-                y1 = np.clip(y1, 0, 1080 - 1)
-                y2 = np.clip(y2, 0, 1080 - 1)
+                x1 = np.clip(x1, 0, self.img_weight - 1)
+                x2 = np.clip(x2, 0, self.img_weight - 1)
+                y1 = np.clip(y1, 0, self.img_height - 1)
+                y2 = np.clip(y2, 0, self.img_height - 1)
 
                 roi = self.im[y1:y2 + 1, x1:x2 + 1]
                 overlay = np.zeros_like(roi)
