@@ -34,7 +34,7 @@ $env:VP_SEG_MODEL = "model_bin\best-seg.engine"
 # =========================
 # "cv2"  = 走 cv2.VideoCapture + FFmpeg (默认, 兼容原有行为)
 # "pyav" = 走 PyAV, 可感知损坏帧、多线程解码 (需要 `pip install av`)
-$env:VP_RTSP_BACKEND = "cv2"
+$env:VP_RTSP_BACKEND = "pyav"
 
 # =========================
 # LLM / Ollama config

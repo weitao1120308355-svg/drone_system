@@ -151,7 +151,7 @@ def register(app, socketio):
     def handle_start_stream(data):
         client_id = request.sid
         stream_service.handle_start_stream(data, client_id)
-        socketio.emit('stream_started', {'client_id': client_id}, room=client_id)
+        socketio.emit('stream_started', {'client_id': client_id}, room = client_id)
 
     @socketio.on('stop_stream')
     def handle_stop_stream(data):

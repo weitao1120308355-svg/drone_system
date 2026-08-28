@@ -6,7 +6,22 @@
       "Bash(curl -s \"https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py\" -o /tmp/yolov5_dataloaders.py)",
       "Bash(curl -sL https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py)",
       "Bash(curl -sL https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py -o /tmp/dataloaders.py)",
-      "Bash(curl -s https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py)"
+      "Bash(curl -s https://raw.githubusercontent.com/ultralytics/yolov5/master/utils/dataloaders.py)",
+      "Bash(curl -sL --max-time 40 -A \"Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) AppleWebKit/537.36 \\(KHTML, like Gecko\\) Chrome/120.0 Safari/537.36\" \"https://enterprise.dji.com/cn/dock-3/specs\")",
+      "Bash(grep -oE '\\(焦距|视场角|DFOV|focal|焦段|传感器|CMOS|1/[0-9.]+|等效|广角|长焦|中焦|24mm|70mm|168mm|200mm|hybrid|变焦|像素|MP|有效像素\\)[^<]{0,120}')",
+      "Bash(python3 -)",
+      "Bash(python -)",
+      "Bash(command -v py python python3)",
+      "Bash(command -v node)",
+      "Bash(D:/anaconda3/envs/yolox/python.exe -u -c ' *)",
+      "Bash(grep -v -iE \"conda|report|opt-out|maintainer|^$|future\")",
+      "Bash(D:/envs/yolox/python.exe -u -c \"from vp.utils.coord_transform_m4td import resolve_zoom, get_f_base; H=50.0; [print\\('total=%.1fx -> prime=%s digital=%.3fx  f_eff=%.1fpx  GSD=%.2fcm/px  footprint=%.1fm wide' % \\(tz, \\(lambda c,d:\\(c,d\\)\\)\\( *resolve_zoom\\(None,tz\\) \\)[0], resolve_zoom\\(None,tz\\)[1], get_f_base\\(resolve_zoom\\(None,tz\\)[0]\\)*resolve_zoom\\(None,tz\\)[1], H/\\(get_f_base\\(resolve_zoom\\(None,tz\\)[0]\\)*resolve_zoom\\(None,tz\\)[1]\\)*100, H*1920/\\(get_f_base\\(resolve_zoom\\(None,tz\\)[0]\\)*resolve_zoom\\(None,tz\\)[1]\\)\\)\\) for tz in [5.0,8.0]]\")",
+      "Bash(grep -v -iE \"conda|report|opt-out|maintainer|^$|future|error report|Traceback|File \\\\\"D:|NotImplemented|wrap_subprocess|raise |context\\\\.|use_system|^\\\\s+\\\\^|^\\\\s+~\")",
+      "Bash(python vp/utils/coord_transform_m4td.py)",
+      "Bash(D:/anaconda3/python.exe vp/utils/coord_transform_m4td.py)",
+      "Bash(echo \"EXIT=$?\")",
+      "Bash(PYTHONIOENCODING=utf-8 D:/anaconda3/python.exe -c \"print\\(open\\('/tmp/m4td_out.txt',encoding='utf-8',errors='replace'\\).read\\(\\)\\)\")",
+      "Bash(PYTHONIOENCODING=utf-8 D:/anaconda3/python.exe -c ' *)"
     ]
   }
 }

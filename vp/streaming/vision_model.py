@@ -22,7 +22,7 @@ import torch
 from ultralytics.data.augment import LetterBox
 from ultralytics.utils.plotting import Annotator, colors
 
-from vp.io import AsyncVideoWriter, AsyncFrameEncoder, M_Annotator
+from vp.io import AsyncVideoWriter, AsyncFrameEncoder, M_Annotator, AsyncStreamEncoder
 from vp.logging_config import setup_logger
 logger = setup_logger()
 
@@ -107,10 +107,11 @@ class VisionModel:
         zoom_factor=8,
         height_bias=12,
         img_root="img_for_analyze",
+        device_id="001",
     ):
         self.img_root = img_root
         self.img_dir = os.path.join(self.img_root, client_id)
-
+        self.device_id = device_id
         if detect:
             self.det_processor = Detect_Processor()
         else:
@@ -163,12 +164,13 @@ class VisionModel:
             max_queue_size=1000,
         )
 
-        self.async_encoder = AsyncFrameEncoder(
+        self.async_encoder = AsyncStreamEncoder(
             client_id,
             self.stream_service,
             60,
             mode=self.source_path[:4],
             fps=self.fps,
+            device_id=self.device_id
         )
 
         self.snapshoter = SnapshotReasoner(
@@ -187,7 +189,7 @@ class VisionModel:
         self.min_direction_frames = 3  # 用于判断方向的最少帧数
         self.gc_interval = 10.0
 
-        self.simu_debug = False
+        self.simu_debug = False  # 是否启用模拟数据调试模式
         self.fake_items_count = 0
         self.items_info = []
         self.fake_items_send_times = 0

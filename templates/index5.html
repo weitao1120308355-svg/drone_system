@@ -3,8 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <title>RTSP 视频流监控</title>
-    <!-- <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script> -->
+    <!-- 引入 Socket.IO 和 hls.js -->
     <script src="/static/js/socket.io.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
     <style>
         * {
             margin: 0;
@@ -374,8 +375,9 @@
         <div class="video-section">
             <h2>实时视频流</h2>
             <div class="video-container">
-                <img id="videoFrame" alt="视频流加载中...">
-                <div id="fpsDisplay">FPS: 0.00</div>
+                <!-- 使用 video 标签播放 HLS -->
+                <video id="videoFrame" controls autoplay muted></video>
+                <div id="fpsDisplay">等待播放</div>
             </div>
             <div class="controls">
                 <input type="text" id="rtspUrl" placeholder="rtsp://" size="30">
@@ -399,7 +401,7 @@
     </div>
 
     <script>
-    // ==================== 视频流相关代码 ====================
+    // ==================== 视频流播放（HLS + Socket.IO 控制） ====================
     document.addEventListener('DOMContentLoaded', function() {
         const videoFrame = document.getElementById('videoFrame');
         const rtspUrlInput = document.getElementById('rtspUrl');
@@ -407,76 +409,225 @@
         const stopBtn = document.getElementById('stopBtn');
         const fpsDisplay = document.getElementById('fpsDisplay');
 
-        let previousUrl = null;
+        let hls = null;
+        let currentHlsUrl = null;          // 当前正在播放/等待中的 hls 地址，用于去重
+        let manifestPollAbortController = null;  // 用于中断 manifest 就绪轮询
+        const currentJobId = "RES2";
 
-        rtspUrlInput.value = '';
-
+        // 连接 Socket.IO（仅用于控制，不再接收帧）
         const socket = io('http://' + window.location.hostname + ':' + (window.location.port || 80));
 
-        socket.on('new_frame', function(data) {
-            if (data.frame) {
-                const blob = new Blob([data.frame], { type: 'image/jpeg' });
-                const url = URL.createObjectURL(blob);
+        /**
+         * 轮询探测 m3u8 manifest 是否已经可用（返回 200）。
+         * 背景：后端发出 stream_prepared 事件时，只保证第一帧已写入 FFmpeg 的 stdin，
+         * 并不保证 FFmpeg 已经完成 NVENC 初始化并与 MediaMTX 建立好 RTSP 推流连接。
+         * MediaMTX 在 path 未 online 前，对 HLS manifest 的请求一律返回 404。
+         * 因此这里不直接把 url 丢给 hls.js，而是先自己探测，200 了再真正启动播放，
+         * 避免依赖 hls.js 自身的重试机制（重试次数/超时不够时会导致播放卡死在错误态）。
+         */
+        function waitForManifestReady(url, { timeout = 8000, interval = 300 } = {}) {
+            const controller = new AbortController();
+            manifestPollAbortController = controller;
 
-                videoFrame.src = url;
+            return new Promise((resolve, reject) => {
+                const deadline = Date.now() + timeout;
 
-                if (previousUrl) {
-                    URL.revokeObjectURL(previousUrl);
-                }
-                previousUrl = url;
+                const tryOnce = async () => {
+                    if (controller.signal.aborted) {
+                        reject(new Error('aborted'));
+                        return;
+                    }
+                    try {
+                        // 加时间戳参数避免浏览器/中间层缓存干扰判断
+                        const probeUrl = url + (url.includes('?') ? '&' : '?') + '_probe=' + Date.now();
+                        const resp = await fetch(probeUrl, {
+                            method: 'GET',
+                            cache: 'no-store',
+                            signal: controller.signal
+                        });
+                        if (resp.ok) {
+                            resolve();
+                            return;
+                        }
+                    } catch (e) {
+                        if (controller.signal.aborted) {
+                            reject(e);
+                            return;
+                        }
+                        // fetch 网络错误（如 404 之外的异常）也走下面的重试逻辑，不立即 reject
+                    }
+
+                    if (Date.now() >= deadline) {
+                        reject(new Error('manifest not ready within timeout'));
+                        return;
+                    }
+                    setTimeout(tryOnce, interval);
+                };
+
+                tryOnce();
+            });
+        }
+
+        // 播放 HLS 流
+        async function playHls(url) {
+            // 同一路流已经在播放/等待中，忽略重复通知，避免反复 destroy 打断正在进行的重试/探测
+            if (currentHlsUrl === url && hls) {
+                console.log('已在播放/等待同一路流，忽略重复通知');
+                return;
+            }
+            currentHlsUrl = url;
+
+            // 清理上一路流的实例和未完成的探测轮询
+            if (manifestPollAbortController) {
+                manifestPollAbortController.abort();
+            }
+            if (hls) {
+                hls.destroy();
+                hls = null;
             }
 
-            if (data.fps !== undefined) {
-                fpsDisplay.textContent = 'FPS: ' + data.fps.toFixed(2);
+            fpsDisplay.textContent = '等待流上线...';
+
+            try {
+                await waitForManifestReady(url);
+            } catch (e) {
+                console.error('等待 manifest 就绪超时/失败:', e);
+                fpsDisplay.textContent = '流启动失败';
+                currentHlsUrl = null;
+                return;
+            }
+
+            // manifest 已确认就绪，正式启动 hls.js 播放
+            if (Hls.isSupported()) {
+                hls = new Hls({
+                    manifestLoadingMaxRetry: 6,
+                    manifestLoadingRetryDelay: 500,
+                    levelLoadingMaxRetry: 6,
+                    levelLoadingRetryDelay: 500,
+                });
+                hls.loadSource(url);
+                hls.attachMedia(videoFrame);
+                hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                    console.log('HLS 清单解析完成');
+                    fpsDisplay.textContent = 'HLS 播放中';
+                    videoFrame.play().catch(err => console.warn('自动播放被拦截:', err));
+                });
+                hls.on(Hls.Events.ERROR, function (event, data) {
+                    if (data.fatal) {
+                        switch (data.type) {
+                            case Hls.ErrorTypes.NETWORK_ERROR:
+                                console.error('网络错误，尝试恢复...');
+                                hls.startLoad();
+                                break;
+                            case Hls.ErrorTypes.MEDIA_ERROR:
+                                console.error('媒体错误，尝试恢复...');
+                                hls.recoverMediaError();
+                                break;
+                            default:
+                                console.error('致命错误，无法恢复');
+                                stopPlayback();
+                                break;
+                        }
+                    }
+                });
+            } else if (videoFrame.canPlayType('application/vnd.apple.mpegurl')) {
+                // Safari 原生支持 HLS
+                videoFrame.src = url;
+                videoFrame.addEventListener('loadedmetadata', function() {
+                    videoFrame.play();
+                    fpsDisplay.textContent = 'HLS 播放中';
+                });
+            } else {
+                alert('当前浏览器不支持 HLS 播放');
+                stopPlayback();
+            }
+        }
+
+        // 停止播放并清理
+        function stopPlayback() {
+            if (manifestPollAbortController) {
+                manifestPollAbortController.abort();
+            }
+            if (hls) {
+                hls.destroy();
+                hls = null;
+            }
+            currentHlsUrl = null;
+            videoFrame.removeAttribute('src');
+            videoFrame.load();
+            fpsDisplay.textContent = '已停止';
+        }
+
+        // 监听流启动事件，获取 HLS 地址并播放
+        socket.on('stream_prepared', function(data) {
+            // 原有：刷新快照列表
+            loadSnapshots();
+
+            // 播放 HLS（内部会先探测 manifest 就绪，再启动 hls.js）
+            if (data.hls_url) {
+                console.log('收到 HLS 地址:', data.hls_url);
+                playHls(data.hls_url);
+            } else {
+                console.error('未收到 HLS 地址');
+                alert('启动流失败：未返回播放地址');
+                stopPlayback();
+                startBtn.disabled = false;
+                stopBtn.disabled = true;
             }
         });
 
+        // 处理错误
         socket.on('stream_error', function(data) {
             console.error('流错误:', data.error);
             alert('错误: ' + data.error);
+            stopPlayback();
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
         });
 
+        // 连接状态
         socket.on('connection_status', function(data) {
             console.log('连接状态:', data.status);
+            loadSnapshots();
         });
 
-        const currentJobId = "RES2";
-
+        // 开始播放
         startBtn.addEventListener('click', function() {
             if (rtspUrlInput.value.trim() === '') {
                 alert('请输入RTSP地址');
                 return;
             }
 
+            // 停止之前的播放
+            stopPlayback();
+
+            // 发送启动流请求
             socket.emit('start_stream', { jobId: currentJobId, rtsp_url: rtspUrlInput.value });
+            fpsDisplay.textContent = '启动中...';
             startBtn.disabled = true;
             stopBtn.disabled = false;
         });
 
+        // 停止播放
         stopBtn.addEventListener('click', function() {
             socket.emit('stop_stream', { jobId: currentJobId });
-
-            videoFrame.src = '';
-            if (previousUrl) {
-                URL.revokeObjectURL(previousUrl);
-                previousUrl = null;
-            }
-
+            stopPlayback();
             startBtn.disabled = false;
             stopBtn.disabled = true;
         });
+
+        // 默认示例 RTSP 地址
+        rtspUrlInput.value = 'rtsp://192.168.1.118:9090/dss/monitor/param?cameraid=1000003%240&substream=1';
     });
 
-    // ==================== 事件快照相关代码 ====================
+    // ==================== 事件快照相关代码（保持不变） ====================
     let sessions = [];
 
-    // 快照列表轮询（当没有打开详情弹窗时）
+    // 快照列表轮询
     let snapshotListPollingTimer = null;
     const SNAPSHOT_LIST_POLL_INTERVAL = 2000;  // 每2秒检查一次
 
-    // 展开的会话ID
     let expandedSessionId = null;
-    // 存储已加载的会话数据，用于更新
     let sessionsData = {};
 
     function startSnapshotListPolling() {
@@ -767,16 +918,6 @@
 
     // 开始快照列表轮询
     startSnapshotListPolling();
-
-    // Socket 连接时也刷新一次快照列表
-    socket.on('connection_status', function(data) {
-        loadSnapshots();
-    });
-
-    // 新流开始时刷新快照
-    socket.on('stream_started', function(data) {
-        loadSnapshots();
-    });
     </script>
 </body>
 </html>

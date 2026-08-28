@@ -56,7 +56,8 @@ def setup_logger(name: str = None) -> logging.Logger:
     ch = logging.StreamHandler()
     ch.setLevel(logging.INFO)
     ch.setFormatter(logging.Formatter(
-        '\033[36m%(name)s\033[0m - %(levelname)s - %(message)s'
+        '%(asctime)s - \033[36m%(name)s\033[0m - %(levelname)s - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
     ))
 
     # 文件：按模块聚合
@@ -70,7 +71,8 @@ def setup_logger(name: str = None) -> logging.Logger:
     fh = logging.FileHandler(log_path, encoding='utf-8')
     fh.setLevel(logging.DEBUG)
     fh.setFormatter(logging.Formatter(
-        '%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s'
+        '%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
     ))
 
     log.addHandler(ch)

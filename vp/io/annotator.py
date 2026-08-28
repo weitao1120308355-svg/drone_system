@@ -68,7 +68,7 @@ class M_Annotator(Annotator):
 
                 #确定文本的位置是否超出屏幕右边界
                 #只需要判断是否超出图像右边界 box_xyxy 左上右下坐标
-                if box[2] + max_width > self.img_weight:
+                if box[2] + max_width > self.img_width:
                     x = int(box[0] - max_width - txt_padding)
                 else:
                     x = int(box[2]) + txt_padding
@@ -81,8 +81,8 @@ class M_Annotator(Annotator):
                 x1, y1 = bg_top_left
                 x2, y2 = bg_bottom_right
 
-                x1 = np.clip(x1, 0, self.img_weight - 1)
-                x2 = np.clip(x2, 0, self.img_weight - 1)
+                x1 = np.clip(x1, 0, self.img_width - 1)
+                x2 = np.clip(x2, 0, self.img_width - 1)
                 y1 = np.clip(y1, 0, self.img_height - 1)
                 y2 = np.clip(y2, 0, self.img_height - 1)
 
@@ -120,7 +120,7 @@ class M_Annotator(Annotator):
             if text:
                 y = int(box[1]) + txt_padding
 
-                if box[2] + max_width > self.img_weight:
+                if box[2] + max_width > self.img_width:
                     x = int(box[0] - max_width - txt_padding)
                 else:
                     x = int(box[2]) + txt_padding
@@ -131,8 +131,8 @@ class M_Annotator(Annotator):
                 x1, y1 = bg_top_left
                 x2, y2 = bg_bottom_right
 
-                x1 = np.clip(x1, 0, self.img_weight - 1)
-                x2 = np.clip(x2, 0, self.img_weight - 1)
+                x1 = np.clip(x1, 0, self.img_width - 1)
+                x2 = np.clip(x2, 0, self.img_width - 1)
                 y1 = np.clip(y1, 0, self.img_height - 1)
                 y2 = np.clip(y2, 0, self.img_height - 1)
 

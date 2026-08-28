@@ -37,7 +37,13 @@ class StreamService:
     def handle_start_stream(self, data, client_id):
         rtsp_url = data.get('rtsp_url') or os.getenv('VP_DEFAULT_VIDEO')
         task_name = data.get('wayName')
-        device_id = data.get('device_id')
+
+        if data.get('device_id') is not None:
+            device_id = str(data.get('device_id'))
+            logger.info("接收到设备ID: %s", device_id)
+        else:
+            device_id = "001"
+            logger.warning("未接收到设备ID, 使用默认值: %s", device_id)
 
         #获取机库高度偏差
         if data.get('height_bias') is not None:
@@ -77,7 +83,7 @@ class StreamService:
 
         thread = threading.Thread(
             target=self._process_rtsp_stream,
-            args=(rtsp_url, client_id, local_video_path, task_name, height_bias),
+            args=(rtsp_url, client_id, local_video_path, task_name, height_bias, device_id),
             daemon=True,
         )
         thread.start()
@@ -94,6 +100,7 @@ class StreamService:
                 'relativeAltitude': 50,
             },
         }
+
         self._stream_meta[client_id] = {
             'job_id': video_id,
             'start_time': start_time,
@@ -101,7 +108,10 @@ class StreamService:
             'device_id': device_id,
         }
 
-    def _process_rtsp_stream(self, rtsp_url, client_id, local_video_path, task_name, height_bias):
+
+
+
+    def _process_rtsp_stream(self, rtsp_url, client_id, local_video_path, task_name, height_bias, device_id):
         if self.analyzer.enable and not self.analyzer.hold_on:
             self.analyzer.hold_on = True
 
@@ -128,9 +138,13 @@ class StreamService:
             detect=detect,
             zoom_factor=zoom_factor,
             height_bias=height_bias,
+            device_id=device_id,
         )
         threads = vmodel()
 
+
+        #获取hls_url 直接在前端展示处理完成之后的视频流
+        self.active_streams[client_id]['hls_url'] = vmodel.async_encoder.hls_url
 
         for thread in threads:
             thread.join()
@@ -170,7 +184,7 @@ class StreamService:
 
     def drone_info(self, data, client_id):
         
-        logger.info("收到客户端: %s的飞行信息", client_id)
+        logger.debug("收到客户端: %s的飞行信息", client_id)
         speed = data.get('horizontalSpeed')
         pitch_angle = data.get('pitchAngle')
         g_pitch = data.get('gPitch')
@@ -182,7 +196,7 @@ class StreamService:
             'relativeAltitude': relative_altitude,
             'gPitch': g_pitch,
         }
-        logger.info(
+        logger.debug(
             "飞行速度: %s, 飞行器俯仰角: %s, 云台俯仰角: %s, 相对高度: %s",
             speed, pitch_angle, g_pitch, relative_altitude,
         )
