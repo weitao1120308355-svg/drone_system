@@ -108,10 +108,12 @@ class VisionModel:
         height_bias=12,
         img_root="img_for_analyze",
         device_id="001",
+        max_draw_targets=10,   # 新增：画面上最多绘制多少个目标框，超出的目标只统计不绘制
     ):
         self.img_root = img_root
         self.img_dir = os.path.join(self.img_root, client_id)
         self.device_id = device_id
+        self.max_draw_targets = max_draw_targets
         if detect:
             self.det_processor = Detect_Processor()
         else:
@@ -281,17 +283,30 @@ class VisionModel:
 
             except Exception as e:
                 logger.error("Capture Thread Error: %s", e)
+                time.sleep(0.1)
+
 
     def collect_batch(self):
         batch = []
         self.batch_size = 8
+        deadline = time.time() + 10.0  # 最多等 10 秒攒批
         while len(batch) < self.batch_size:
+            if (
+                self.client_id not in self.stream_service.active_streams
+                or self.stream_service.active_streams[self.client_id]['stop_event'].is_set()
+            ):
+                break
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
             try:
-                frame_data = self.frame_queue.get()
+                frame_data = self.frame_queue.get(timeout=min(remaining, 0.5))  #超时报Empty异常
                 batch.append(frame_data)
             except queue.Empty:
                 continue
         return batch
+
+
 
     def process_batch(self, batch_data):
         if not batch_data:
@@ -325,8 +340,16 @@ class VisionModel:
             self.client_id in self.stream_service.active_streams
             and not self.stream_service.active_streams[self.client_id]['stop_event'].is_set()
         ):
-            batch = self.collect_batch()
-            self.process_batch(batch)
+            try:
+                batch = self.collect_batch()
+                if len(batch) < self.batch_size:
+                    time.sleep(0.016)
+                    logger.info("batch size < %d, 跳过推理", self.batch_size)
+                    continue
+                self.process_batch(batch)
+            except Exception as e:
+                logger.error("Model Infer Thread Error: %s", e)
+                time.sleep(0.1)
 
     def post_process_thread(self):
         logger.debug("进入后处理线程")
@@ -340,114 +363,121 @@ class VisionModel:
             self.client_id in self.stream_service.active_streams
             and not self.stream_service.active_streams[self.client_id]['stop_event'].is_set()
         ):
-            if not self.result_queue.empty():
-                t_start = time.time()
-                result_data = self.result_queue.get()
-                results = result_data['result']
-                frame_idx = result_data['frame_idx']
-                frame = results.orig_img
+        
+            try:
+                if not self.result_queue.empty():
+                    t_start = time.time()
+                    result_data = self.result_queue.get()
+                    results = result_data['result']
+                    frame_idx = result_data['frame_idx']
+                    frame = results.orig_img
 
-                if post_process_loops == 0:
-                    self.class_name = results.names
+                    if post_process_loops == 0:
+                        self.class_name = results.names
 
-                seg_results = None
+                    seg_results = None
 
-                if seg_results is not None and seg_results.masks is not None:
-                    seg_start = time.time()
-                    occupied_list = location_judge(
-                        seg_results, results.boxes.xywh.cpu().numpy()
+                    if seg_results is not None and seg_results.masks is not None:
+                        seg_start = time.time()
+                        occupied_list = location_judge(
+                            seg_results, results.boxes.xywh.cpu().numpy()
+                        )
+                        seg_dur = (time.time() - seg_start) * 1e3
+                        logger.debug("seg processing: %.2f ms", seg_dur)
+                    else:
+                        occupied_list = None
+
+                    self.avg_speed = 0
+                    if results is not None and results.boxes and results.boxes.is_track:
+                        result_process_start = time.time()
+                        items_info, items_info_txt_list = self.result_process(
+                            results.boxes.xywh.cpu().numpy(),
+                            results.boxes.id.int().cpu().numpy(),
+                            results.boxes.cls.int().cpu().tolist(),
+                            results.boxes.conf.cpu().numpy(),
+                            results.orig_img,
+                            frame_idx,
+                            results.names,
+                            occupied_list,
+                            pil=self.pil,
+                            frame=frame,
+                        )
+                        result_process_dur = (time.time() - result_process_start) * 1e3
+                        logger.debug("result process: %.2f ms", result_process_dur)
+
+                        disp_start = time.time()
+                        processed_frame = self.result_disp(
+                            seg_results=seg_results,
+                            detect_results=results,
+                            frame=frame,
+                            info_txt_list=items_info_txt_list,
+                            font_size=16,
+                            line_width=2,
+                            show_seg=False,
+                            show_detect=self.det_processor.show_det,
+                            track_disp=True,
+                            pil=self.pil,
+                        )
+
+                        self.snapshoter.enqueue_frame(
+                            items_info,
+                            items_info_txt_list,
+                            processed_frame,
+                        )
+
+                        disp_dur = (time.time() - disp_start) * 1e3
+                        logger.debug("display render: %.2f ms", disp_dur)
+
+                    else:
+                        items_info = []
+                        items_info_txt_list = []
+                        processed_frame = frame
+
+                    if self.simu_debug:
+                        items_info = self._get_fake_items_info(30)
+
+                    video_write_start = time.time()
+                    self.async_writer.write_frame(processed_frame)
+                    video_write_dur = (time.time() - video_write_start) * 1e3
+                    logger.debug("video write: %.2f ms", video_write_dur)
+
+                    post_process_fps = 1 / ((time.time() + 0.001) - last_update_time)
+                    total_post_process_frame += post_process_fps
+                    post_process_loops += 1
+
+                    if self.client_id in self.stream_service.active_streams:
+                        speed = self.stream_service.active_streams[self.client_id]['drone_info'][
+                            'horizontalSpeed'
+                        ]
+                    else:
+                        speed = 0
+
+                    encoder_start = time.time()
+                    self.async_encoder.send_process(
+                        speed, self.avg_speed, processed_frame, items_info
                     )
-                    seg_dur = (time.time() - seg_start) * 1e3
-                    logger.debug("seg processing: %.2f ms", seg_dur)
+                    encoder_dur = (time.time() - encoder_start) * 1e3
+                    logger.debug("encoder: %.2f ms", encoder_dur)
+
+                    self._del_past_track(last_gc_time)
+                    last_gc_time = time.time()
+                    last_update_time = time.time()
+
+                    post_total_dur = (time.time() - t_start) * 1e3
+                    logger.debug(
+                        "postprocess total: %.2f ms, client_id: %s",
+                        post_total_dur,
+                        self.client_id,
+                    )
+
                 else:
-                    occupied_list = None
+                    time.sleep(0.016)
 
-                self.avg_speed = 0
-                if results is not None and results.boxes and results.boxes.is_track:
-                    result_process_start = time.time()
-                    items_info, items_info_txt_list = self.result_process(
-                        results.boxes.xywh.cpu().numpy(),
-                        results.boxes.id.int().cpu().numpy(),
-                        results.boxes.cls.int().cpu().tolist(),
-                        results.boxes.conf.cpu().numpy(),
-                        results.orig_img,
-                        frame_idx,
-                        results.names,
-                        occupied_list,
-                        pil=self.pil,
-                        frame=frame,
-                    )
-                    result_process_dur = (time.time() - result_process_start) * 1e3
-                    logger.debug("result process: %.2f ms", result_process_dur)
+            except Exception as e:
+                logger.error("Post Process Thread Error: %s", e)
+                time.sleep(0.1)
 
-                    disp_start = time.time()
-                    processed_frame = self.result_disp(
-                        seg_results=seg_results,
-                        detect_results=results,
-                        frame=frame,
-                        info_txt_list=items_info_txt_list,
-                        font_size=16,
-                        line_width=2,
-                        show_seg=False,
-                        show_detect=self.det_processor.show_det,
-                        track_disp=True,
-                        pil=self.pil,
-                    )
-
-                    self.snapshoter.enqueue_frame(
-                        items_info,
-                        items_info_txt_list,
-                        processed_frame,
-                    )
-
-                    disp_dur = (time.time() - disp_start) * 1e3
-                    logger.debug("display render: %.2f ms", disp_dur)
-
-                else:
-                    items_info = []
-                    items_info_txt_list = []
-                    processed_frame = frame
-
-                if self.simu_debug:
-                    items_info = self._get_fake_items_info(30)
-
-                video_write_start = time.time()
-                self.async_writer.write_frame(processed_frame)
-                video_write_dur = (time.time() - video_write_start) * 1e3
-                logger.debug("video write: %.2f ms", video_write_dur)
-
-                post_process_fps = 1 / ((time.time() + 0.001) - last_update_time)
-                total_post_process_frame += post_process_fps
-                post_process_loops += 1
-
-                if self.client_id in self.stream_service.active_streams:
-                    speed = self.stream_service.active_streams[self.client_id]['drone_info'][
-                        'horizontalSpeed'
-                    ]
-                else:
-                    speed = 0
-
-                encoder_start = time.time()
-                self.async_encoder.send_process(
-                    speed, self.avg_speed, processed_frame, items_info
-                )
-                encoder_dur = (time.time() - encoder_start) * 1e3
-                logger.debug("encoder: %.2f ms", encoder_dur)
-
-                self._del_past_track(last_gc_time)
-                last_gc_time = time.time()
-                last_update_time = time.time()
-
-                post_total_dur = (time.time() - t_start) * 1e3
-                logger.debug(
-                    "postprocess total: %.2f ms, client_id: %s",
-                    post_total_dur,
-                    self.client_id,
-                )
-
-            else:
-                time.sleep(0.016)
-
+        # 线程退出前, 停止异步写入和编码器
         if hasattr(self, 'async_writer'):
             self.async_writer.stop()
         if hasattr(self, 'async_encoder'):
@@ -507,6 +537,7 @@ class VisionModel:
         vehicle_num = 0
         total_speed = 0
         vehicle_cls = [3, 4, 5, 6]
+
 
         for idx, (box, track_id, cls, conf) in enumerate(
             zip(boxes, track_ids, cls_s, conf_s)
@@ -604,8 +635,20 @@ class VisionModel:
         if detect_results is not None and detect_results.boxes is not None and show_detect:
             boxes = detect_results.boxes
             for idx, box in enumerate(boxes):
-                xyxy = box.xyxy[0].cpu().numpy()
+
+                if idx >= self.max_draw_targets: #超出最大绘制目标数, 只统计不绘制
+                    break
+
+
                 cls = int(box.cls[0].cpu().item())
+
+                if cls == 5 or cls == 6: #不绘制车辆以及货车的显示框
+                    break
+
+                xyxy = box.xyxy[0].cpu().numpy()
+                
+
+                
                 info_txt = "" if not info_txt_list else info_txt_list[idx]
                 self.annotator.draw_custom_box(xyxy, info_txt, color=colors(cls))
 
@@ -709,6 +752,7 @@ class VisionModel:
         pose_classes = set()  # {'cleaner', 'person'}
         ocr_classes = {'Road signs'}
         cp_classes = {'car', 'truck'}
+
 
         if cls_name in speed_classes:
             x, y = box[0], box[1]

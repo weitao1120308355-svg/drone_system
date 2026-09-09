@@ -8,6 +8,7 @@ __pycache__/
 
 # Logs and runtime outputs
 *.log
+*.log.*
 runs/
 snapshots/
 video_results/

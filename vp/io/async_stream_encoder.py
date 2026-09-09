@@ -24,7 +24,7 @@ class AsyncStreamEncoder:
         self.mode = mode
         self.fps = fps
         #self.interval = 1 / fps
-        self.rtsp_url = f"{rtsp_base_url}/{self.device_id}"
+        self.rtsp_url = f"{rtsp_base_url}/{self.client_id}/{self.device_id}"
         self.hls_url = self.rtsp_to_hls(self.rtsp_url, hls_port=8888)
         self.stream_played = False  # 标记流是否已播放过，避免重复发送 stream_prepared
 
@@ -139,8 +139,6 @@ class AsyncStreamEncoder:
                         logger.warning("socketio 未就绪, stream_prepared 未发送")
 
 
-
-
                 # 只有写入成功后才递增序号，保证与视频流物理帧位置一一对应
                 current_seq = self.frame_seq
                 self.frame_seq += 1
@@ -153,10 +151,21 @@ class AsyncStreamEncoder:
                 # 延迟获取 socketio（避免初始化时为 None）
                 socketio = getattr(self.stream_service, '_socketio', None)
                 if socketio is not None:
+
+                    #判断当前是否要发送图片
+                    send_img_flag = self.send_img(items_info)
+                    if send_img_flag:
+                        ok, buffer = cv2.imencode('.jpg', processed_frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                        if ok:
+                            frame_bytes = buffer.tobytes()
+                        else:
+                            logger.warning("事件帧JPEG编码失败, client_id=%s, seq=%d", self.client_id, current_seq)
+
                     socketio.emit('new_frame', {
+                        'frame':frame_bytes if send_img_flag else b'',
                         'client_id': self.client_id,
                         'frame_seq': current_seq,               # 对齐键，供后端匹配解码出的对应帧
-                        'expected_pts': current_seq / self.fps,  # 理论播放时刻
+                        'frame_pts_us': current_seq / self.fps * 1e6,  # 理论播放时刻
                         'fps': cur_fps,
                         'Speed': speed,
                         'avgSpeed': avg_speed,
@@ -195,6 +204,27 @@ class AsyncStreamEncoder:
                 return False
         except Exception:
             return False
+
+    def send_img(self, items_info):
+        """
+        根据items_info判断当前是否发送图像给后端, false表示不发送, true表示发送
+        """
+        classes_to_send = ['muck', 'trash', 'garbage truck', 'watering truck', 'cleaner', 'Road cracks']
+        vehicle_classes = ['garbage truck', 'watering truck', 'car', 'truck']
+        vehicle_count = 0
+        for item in items_info:
+            # 如果检测到的类别在指定的类别列表中，则发送图像
+            if item['class_name'] in classes_to_send:
+                logger.info("检测到指定类别: %s, 发送图像", item['class_name'])
+                return True
+            # 如果检测到的类别是车辆类，则计数，如果数量超过阈值，则发送图像
+            if item['class_name'] in vehicle_classes:
+                vehicle_count += 1
+                if vehicle_count >= 10:
+                    logger.info("检测到车辆数量超过阈值: %d, 发送图像", vehicle_count)
+                    return True
+        return False
+
 
 
 

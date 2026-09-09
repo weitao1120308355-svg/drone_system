@@ -5,11 +5,11 @@
 import logging
 import os
 import sys
+from logging.handlers import TimedRotatingFileHandler
 
 
 _log_base = os.path.dirname(os.path.abspath(__file__))
 
-# 日志文件映射：模块前缀 -> (日志目录相对vp/, 日志文件名)
 _MODULE_LOG_FILES = {
     'vp.llm': ('llm', 'vp_llm.log'),
     'vp.io': ('io', 'vp_io.log'),
@@ -21,26 +21,43 @@ _MODULE_LOG_FILES = {
     'vp': ('.', 'vp_main.log'),
 }
 
+# 按物理文件路径缓存 handler，确保同一个日志文件只被打开/管理一次，
+# 避免多个模块同名前缀（如多个 vp.streaming.* 子模块）各自创建 handler 抢同一个文件句柄
+_file_handler_cache = {}
+
 
 def _get_module_log_file(logger_name: str) -> str:
-    """根据logger名称找到对应的日志文件"""
     for prefix, (subdir, log_name) in _MODULE_LOG_FILES.items():
         if logger_name.startswith(prefix):
-            result = os.path.join(_log_base, subdir, log_name)
-            return result
+            return os.path.join(_log_base, subdir, log_name)
     return os.path.join(_log_base, 'vp_main.log')
 
 
+def _get_file_handler(log_path: str) -> logging.Handler:
+    if log_path in _file_handler_cache:
+        return _file_handler_cache[log_path]
+
+    log_dir = os.path.dirname(log_path)
+    if log_dir and not os.path.exists(log_dir):
+        os.makedirs(log_dir, exist_ok=True)
+
+    fh = TimedRotatingFileHandler(
+        log_path,
+        when='midnight',
+        interval=1,
+        backupCount=14,
+        encoding='utf-8',
+    )
+    fh.setLevel(logging.INFO)
+    fh.setFormatter(logging.Formatter(
+        '%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
+    ))
+    _file_handler_cache[log_path] = fh
+    return fh
+
+
 def setup_logger(name: str = None) -> logging.Logger:
-    """
-    工厂函数, 按模块创建独立 logger。
-
-    Args:
-        name: logger名称，默认使用调用模块的__name__
-
-    Returns:
-        配置好的 Logger 实例
-    """
     if name is None:
         frame = sys._getframe(1)
         name = frame.f_globals.get('__name__', 'vp')
@@ -52,7 +69,6 @@ def setup_logger(name: str = None) -> logging.Logger:
     if log.handlers:
         return log
 
-    # 控制台：INFO 及以上，彩色模块名
     ch = logging.StreamHandler()
     ch.setLevel(logging.INFO)
     ch.setFormatter(logging.Formatter(
@@ -60,20 +76,8 @@ def setup_logger(name: str = None) -> logging.Logger:
         datefmt='%Y-%m-%d %H:%M:%S'
     ))
 
-    # 文件：按模块聚合
     log_path = _get_module_log_file(name)
-
-    # 确保目录存在
-    log_dir = os.path.dirname(log_path)
-    if log_dir and not os.path.exists(log_dir):
-        os.makedirs(log_dir, exist_ok=True)
-
-    fh = logging.FileHandler(log_path, encoding='utf-8')
-    fh.setLevel(logging.DEBUG)
-    fh.setFormatter(logging.Formatter(
-        '%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
-    ))
+    fh = _get_file_handler(log_path)  # 复用同一文件的 handler，而不是每个 logger 各建一个
 
     log.addHandler(ch)
     log.addHandler(fh)

@@ -126,7 +126,7 @@ class StreamService:
         seg = False
         detect = True
         pil = True
-
+        ocr = True
         vmodel = VisionModel(
             source_path=rtsp_url,
             local_video_path=local_video_path,
@@ -135,6 +135,7 @@ class StreamService:
             stream_service=self,
             pil=pil,
             seg=seg,
+            ocr=ocr,
             detect=detect,
             zoom_factor=zoom_factor,
             height_bias=height_bias,
