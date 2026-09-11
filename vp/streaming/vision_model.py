@@ -152,7 +152,14 @@ class VisionModel:
 
         self.cap = _open_capture(self.source_path)
         self._set_capture_buffer_size()
+
+
         self.fps = self.cap.get(cv2.CAP_PROP_FPS)
+        if self.fps < 5:
+            self.fps = fps
+            logger.warning("视频源 FPS 过低, 使用默认值: %.2f", self.fps)
+
+
         self.video_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         self.video_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
@@ -634,22 +641,23 @@ class VisionModel:
 
         if detect_results is not None and detect_results.boxes is not None and show_detect:
             boxes = detect_results.boxes
+            draw_num = 0
             for idx, box in enumerate(boxes):
 
-                if idx >= self.max_draw_targets: #超出最大绘制目标数, 只统计不绘制
+                if draw_num >= self.max_draw_targets: #超出最大绘制目标数, 只统计不绘制
                     break
 
-
+                draw_num += 1
                 cls = int(box.cls[0].cpu().item())
 
-                if cls == 5 or cls == 6: #不绘制车辆以及货车的显示框
-                    break
+                # if cls == 5 or cls == 6: #不绘制车辆以及货车的显示框
+                #     break
 
                 xyxy = box.xyxy[0].cpu().numpy()
                 
 
-                
-                info_txt = "" if not info_txt_list else info_txt_list[idx]
+            
+                info_txt = "" if (not info_txt_list) or (cls ==5 or cls == 6) else info_txt_list[idx]
                 self.annotator.draw_custom_box(xyxy, info_txt, color=colors(cls))
 
         return self.annotator.result()

@@ -25,6 +25,7 @@ class AsyncStreamEncoder:
         self.fps = fps
         #self.interval = 1 / fps
         self.rtsp_url = f"{rtsp_base_url}/{self.client_id}/{self.device_id}"
+
         self.hls_url = self.rtsp_to_hls(self.rtsp_url, hls_port=8888)
         self.stream_played = False  # 标记流是否已播放过，避免重复发送 stream_prepared
 
@@ -131,7 +132,7 @@ class AsyncStreamEncoder:
                         socketio.emit('stream_prepared', {
                             'client_id': self.client_id,
                             'hls_url': self.hls_url,
-                            'rtsp_url': self.rtsp_url,
+                            'rtsp_url': self.rtsp_url
                         }, room=self.client_id)
                         logger.info("已发送 stream_prepared 事件, RTSP地址: %s, HLS地址: %s", self.rtsp_url, self.hls_url)
                         self.stream_played = True

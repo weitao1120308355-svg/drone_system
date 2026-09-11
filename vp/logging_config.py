@@ -48,7 +48,7 @@ def _get_file_handler(log_path: str) -> logging.Handler:
         backupCount=14,
         encoding='utf-8',
     )
-    fh.setLevel(logging.INFO)
+    fh.setLevel(logging.DEBUG)
     fh.setFormatter(logging.Formatter(
         '%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s',
         datefmt='%Y-%m-%d %H:%M:%S'

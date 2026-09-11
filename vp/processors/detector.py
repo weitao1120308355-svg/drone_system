@@ -28,7 +28,7 @@ class Detect_Processor:
         self.show_det = True
         self.class_filted = False
         self.class_list = [2, 7]
-        self.conf = 0.5
+        self.conf = 0.3
 
         self.CN_Classes = {
             0: '垃圾',
