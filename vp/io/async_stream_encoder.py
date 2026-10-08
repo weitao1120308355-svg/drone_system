@@ -210,7 +210,7 @@ class AsyncStreamEncoder:
         """
         根据items_info判断当前是否发送图像给后端, false表示不发送, true表示发送
         """
-        classes_to_send = ['muck', 'trash', 'garbage truck', 'watering truck', 'cleaner', 'Road cracks']
+        classes_to_send = ['muck', 'trash', 'garbage truck', 'watering truck', 'cleaner', 'Road cracks', 'Road Marking Anomaly']
         vehicle_classes = ['garbage truck', 'watering truck', 'car', 'truck']
         vehicle_count = 0
         for item in items_info:

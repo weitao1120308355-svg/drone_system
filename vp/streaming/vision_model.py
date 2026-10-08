@@ -160,8 +160,12 @@ class VisionModel:
             logger.warning("视频源 FPS 过低, 使用默认值: %.2f", self.fps)
 
 
-        self.video_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        self.video_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        # self.video_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        # self.video_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        h = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        self.video_width = w if w > 0 else 1920
+        self.video_height = h if h > 0 else 1080
 
         fourcc = cv2.VideoWriter_fourcc(*'avc1')
         write_fps = self._get_mapping_fps()
@@ -249,6 +253,12 @@ class VisionModel:
                         if not ret:
                             self.stream_service.active_streams[self.client_id]['stop_event'].set()
                             break
+
+                        #判断尺寸是否正常 并且完成更新
+                        if not self._update_video_size(frame):
+                            frame_idx += 1    
+                            continue
+
                         frame_data = {'frame': frame, 'frame_idx': frame_idx}
                         self.frame_queue.put(frame_data)
                         frame_idx += 1
@@ -273,6 +283,12 @@ class VisionModel:
                         self.cap = None
                         time.sleep(1)
                         continue
+
+                    #判断尺寸是否正常 并且完成更新
+                    if not self._update_video_size(frame):
+                        frame_idx += 1    
+                        continue
+
                     frame_data = {'frame': frame, 'frame_idx': frame_idx}
                     if not self.frame_queue.full():
                         self.frame_queue.put(frame_data)
@@ -291,6 +307,31 @@ class VisionModel:
             except Exception as e:
                 logger.error("Capture Thread Error: %s", e)
                 time.sleep(0.1)
+
+
+
+
+    def _update_video_size(self, frame) -> bool:
+        """帧有效时更新 self.video_width / self.video_height，返回是否更新成功"""
+        if frame is None or getattr(frame, "ndim", 0) < 2:
+            return False
+
+        h, w = frame.shape[:2]
+        if w <= 0 or h <= 0:
+            return False
+
+        # 只在尺寸变化时才赋值并打日志
+        if w != self.video_width or h != self.video_height:
+            if self.video_width and self.video_height:
+                logger.info(
+                    "视频分辨率变化: %sx%s -> %sx%s, client_id: %s",
+                    self.video_width, self.video_height, w, h, self.client_id,
+                )
+            self.video_width = w
+            self.video_height = h
+        return True
+
+
 
 
     def collect_batch(self):
