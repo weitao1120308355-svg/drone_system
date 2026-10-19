@@ -26,7 +26,7 @@ $env:VP_VIDEO_RESULTS_DIR = "video_results"
 # =========================
 # Model config
 # =========================
-$env:VP_DETECT_MODEL = "model_bin\best_batch8.engine"
+$env:VP_DETECT_MODEL = "model_bin\yolo12l_0907.pt"
 $env:VP_SEG_MODEL = "model_bin\best-seg.engine"
 
 # =========================

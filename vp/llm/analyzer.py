@@ -58,6 +58,10 @@ class LLM_Analyzer:
 
         self.hold_on = False    # 控制是否暂时挂起推理
 
+        self.total_infer_time = 0  #总体推理时间
+        self.events_num = 0
+        self.cur_infer_speed = 0  #推理均速 events_num/total_infer_time(min)
+
         # 启动子线程
         self.thread = None
         if self.enable:
@@ -136,6 +140,9 @@ class LLM_Analyzer:
         infer_time = time.time() - infer_start
         total_time = time.time() - total_start
 
+        self.total_infer_time += total_time
+        self.events_num += 1
+        
         # 打印耗时
         logger.debug("=== 事件耗时统计 ===")
         logger.debug("图片准备时间: %.2f 秒", prepare_time)
@@ -163,14 +170,22 @@ class LLM_Analyzer:
             cur_res = self.get_one_event_analyze(event_dir=event_dir)
             history_list.append(cur_res)
 
-        # 生成当前客户的总结性描述（流式写入文件）
-        conclusion_dir = os.path.join(self.base_dir, client_id)
-        conclusion_path = os.path.join(conclusion_dir, 'conclusion.md')
-        # 先清空文件
-        with open(conclusion_path, 'w', encoding='utf-8') as f:
-            pass
-        # 流式写入
-        conclusion = self.get_conclusion(cur_histoy=history_list, write_to_file=conclusion_path)
+        #事件推理完成之后计算推理事件和分均速度
+        logger.info(f"事件总数:{self.events_num}")
+        logger.info(f"推理总时长:{self.total_infer_time} s")
+        logger.info(f"分均推理速度:{self.events_num/self.total_infer_time*60}/min")
+        
+
+
+
+        # # 生成当前客户的总结性描述（流式写入文件）
+        # conclusion_dir = os.path.join(self.base_dir, client_id)
+        # conclusion_path = os.path.join(conclusion_dir, 'conclusion.md')
+        # # 先清空文件
+        # with open(conclusion_path, 'w', encoding='utf-8') as f:
+        #     pass
+        # # 流式写入
+        # conclusion = self.get_conclusion(cur_histoy=history_list, write_to_file=conclusion_path)
 
     def get_event_assets(self, event_dir):
         """

@@ -46,8 +46,8 @@ class SnapshotReasoner:
         self.h_range = [self.ratio * self.video_height, (1 - self.ratio) * self.video_height]
 
         # 支持触发的类别
-        self.llm_infer_cls = {"car", "person", "cleaner"}
-        self.event_conf_threshold = 0.6
+        self.llm_infer_cls = {"car", "person", "cleaner", "trash", "truck", "watering truck", "Road cracks", "Road signs"}
+        self.event_conf_threshold = 0.4
 
         # === 新增：速度/尺寸触发阈值，None 表示不启用 ===
         self.speed_threshold = None         # 例如 50.0，单位与 item_info['speed'] 一致
@@ -57,7 +57,7 @@ class SnapshotReasoner:
         self.active_events = {}
         # === 修改：reported_ids 结构改为 {id: {"event_types": set(), "frame": int}} ===
         self.reported_ids: dict[str, dict] = {}
-        self.id_stable_frames = 10
+        self.id_stable_frames = 5
         self.id_frame_counts = {}
         self.reported_id_max_age = 300
         self.id_count_max_age = 600

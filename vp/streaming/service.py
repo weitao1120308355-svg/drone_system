@@ -125,8 +125,8 @@ class StreamService:
 
         seg = False
         detect = True
-        pil = True
-        ocr = True
+        pil = False
+        ocr = False
         vmodel = VisionModel(
             source_path=rtsp_url,
             local_video_path=local_video_path,
@@ -144,8 +144,6 @@ class StreamService:
         threads = vmodel()
 
 
-        #获取hls_url 直接在前端展示处理完成之后的视频流
-        self.active_streams[client_id]['hls_url'] = vmodel.async_encoder.hls_url
 
         for thread in threads:
             thread.join()

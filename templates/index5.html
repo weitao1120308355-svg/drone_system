@@ -3,9 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <title>RTSP 视频流监控</title>
-    <!-- 引入 Socket.IO 和 hls.js -->
+    <!-- 引入 Socket.IO -->
     <script src="/static/js/socket.io.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
     <style>
         * {
             margin: 0;
@@ -375,8 +374,8 @@
         <div class="video-section">
             <h2>实时视频流</h2>
             <div class="video-container">
-                <!-- 使用 video 标签播放 HLS -->
-                <video id="videoFrame" controls autoplay muted></video>
+                <!-- 使用 img 标签显示 Socket.IO 推送的 JPEG 帧 -->
+                <img id="videoFrame" alt="实时视频">
                 <div id="fpsDisplay">等待播放</div>
             </div>
             <div class="controls">
@@ -401,7 +400,7 @@
     </div>
 
     <script>
-    // ==================== 视频流播放（HLS + Socket.IO 控制） ====================
+    // ==================== 视频流播放（Socket.IO 图片帧） ====================
     document.addEventListener('DOMContentLoaded', function() {
         const videoFrame = document.getElementById('videoFrame');
         const rtspUrlInput = document.getElementById('rtspUrl');
@@ -409,178 +408,99 @@
         const stopBtn = document.getElementById('stopBtn');
         const fpsDisplay = document.getElementById('fpsDisplay');
 
-        let hls = null;
-        let currentHlsUrl = null;          // 当前正在播放/等待中的 hls 地址，用于去重
-        let manifestPollAbortController = null;  // 用于中断 manifest 就绪轮询
         const currentJobId = "RES2";
+        const FRAME_EVENT = 'new_frame';   // 后端 AsyncFrameEncoder 发送帧的事件名
 
-        // 连接 Socket.IO（仅用于控制，不再接收帧）
         const socket = io('http://' + window.location.hostname + ':' + (window.location.port || 80));
 
-        /**
-         * 轮询探测 m3u8 manifest 是否已经可用（返回 200）。
-         * 背景：后端发出 stream_prepared 事件时，只保证第一帧已写入 FFmpeg 的 stdin，
-         * 并不保证 FFmpeg 已经完成 NVENC 初始化并与 MediaMTX 建立好 RTSP 推流连接。
-         * MediaMTX 在 path 未 online 前，对 HLS manifest 的请求一律返回 404。
-         * 因此这里不直接把 url 丢给 hls.js，而是先自己探测，200 了再真正启动播放，
-         * 避免依赖 hls.js 自身的重试机制（重试次数/超时不够时会导致播放卡死在错误态）。
-         */
-        function waitForManifestReady(url, { timeout = 8000, interval = 300 } = {}) {
-            const controller = new AbortController();
-            manifestPollAbortController = controller;
+        let latestFrame = null;        // 只保留最新一帧，旧帧直接丢弃
+        let renderScheduled = false;
+        let lastBlobUrl = null;
+        let frameCount = 0;
+        let lastFpsTime = performance.now();
 
-            return new Promise((resolve, reject) => {
-                const deadline = Date.now() + timeout;
-
-                const tryOnce = async () => {
-                    if (controller.signal.aborted) {
-                        reject(new Error('aborted'));
-                        return;
-                    }
-                    try {
-                        // 加时间戳参数避免浏览器/中间层缓存干扰判断
-                        const probeUrl = url + (url.includes('?') ? '&' : '?') + '_probe=' + Date.now();
-                        const resp = await fetch(probeUrl, {
-                            method: 'GET',
-                            cache: 'no-store',
-                            signal: controller.signal
-                        });
-                        if (resp.ok) {
-                            resolve();
-                            return;
-                        }
-                    } catch (e) {
-                        if (controller.signal.aborted) {
-                            reject(e);
-                            return;
-                        }
-                        // fetch 网络错误（如 404 之外的异常）也走下面的重试逻辑，不立即 reject
-                    }
-
-                    if (Date.now() >= deadline) {
-                        reject(new Error('manifest not ready within timeout'));
-                        return;
-                    }
-                    setTimeout(tryOnce, interval);
-                };
-
-                tryOnce();
-            });
+        // 把后端发来的数据转成 <img> 可用的 src
+        // 后端格式：{ client_id, frame(JPEG 二进制), fps, Speed, avgSpeed, cur_time, items_info }
+        function toImageSrc(payload) {
+            let data = payload;
+            if (data && typeof data === 'object'
+                && !(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) {
+                data = data.frame || data.image || data.data || data.jpeg;
+            }
+            // 二进制：浏览器端 Socket.IO 收到的 bytes 是 ArrayBuffer
+            if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+                const blob = new Blob([data], { type: 'image/jpeg' });
+                return { src: URL.createObjectURL(blob), isBlob: true };
+            }
+            // base64 字符串（兼容）
+            if (typeof data === 'string') {
+                const src = data.startsWith('data:') ? data : 'data:image/jpeg;base64,' + data;
+                return { src: src, isBlob: false };
+            }
+            return null;
         }
 
-        // 播放 HLS 流
-        async function playHls(url) {
-            // 同一路流已经在播放/等待中，忽略重复通知，避免反复 destroy 打断正在进行的重试/探测
-            if (currentHlsUrl === url && hls) {
-                console.log('已在播放/等待同一路流，忽略重复通知');
-                return;
-            }
-            currentHlsUrl = url;
+        function render() {
+            renderScheduled = false;
+            if (!latestFrame) return;
+            const result = toImageSrc(latestFrame);
+            latestFrame = null;
+            if (!result) return;
 
-            // 清理上一路流的实例和未完成的探测轮询
-            if (manifestPollAbortController) {
-                manifestPollAbortController.abort();
-            }
-            if (hls) {
-                hls.destroy();
-                hls = null;
-            }
+            videoFrame.src = result.src;
+            // 释放上一帧的 Blob URL，避免内存泄漏
+            if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+            lastBlobUrl = result.isBlob ? result.src : null;
+        }
 
-            fpsDisplay.textContent = '等待流上线...';
+        // 接收图片帧
+        socket.on(FRAME_EVENT, function(data) {
+            latestFrame = data;
 
-            try {
-                await waitForManifestReady(url);
-            } catch (e) {
-                console.error('等待 manifest 就绪超时/失败:', e);
-                fpsDisplay.textContent = '流启动失败';
-                currentHlsUrl = null;
-                return;
-            }
-
-            // manifest 已确认就绪，正式启动 hls.js 播放
-            if (Hls.isSupported()) {
-                hls = new Hls({
-                    manifestLoadingMaxRetry: 6,
-                    manifestLoadingRetryDelay: 500,
-                    levelLoadingMaxRetry: 6,
-                    levelLoadingRetryDelay: 500,
-                });
-                hls.loadSource(url);
-                hls.attachMedia(videoFrame);
-                hls.on(Hls.Events.MANIFEST_PARSED, function() {
-                    console.log('HLS 清单解析完成');
-                    fpsDisplay.textContent = 'HLS 播放中';
-                    videoFrame.play().catch(err => console.warn('自动播放被拦截:', err));
-                });
-                hls.on(Hls.Events.ERROR, function (event, data) {
-                    if (data.fatal) {
-                        switch (data.type) {
-                            case Hls.ErrorTypes.NETWORK_ERROR:
-                                console.error('网络错误，尝试恢复...');
-                                hls.startLoad();
-                                break;
-                            case Hls.ErrorTypes.MEDIA_ERROR:
-                                console.error('媒体错误，尝试恢复...');
-                                hls.recoverMediaError();
-                                break;
-                            default:
-                                console.error('致命错误，无法恢复');
-                                stopPlayback();
-                                break;
-                        }
-                    }
-                });
-            } else if (videoFrame.canPlayType('application/vnd.apple.mpegurl')) {
-                // Safari 原生支持 HLS
-                videoFrame.src = url;
-                videoFrame.addEventListener('loadedmetadata', function() {
-                    videoFrame.play();
-                    fpsDisplay.textContent = 'HLS 播放中';
-                });
+            // FPS 显示：优先用后端算好的，没有则前端自己统计
+            if (data && typeof data.fps === 'number') {
+                fpsDisplay.textContent = 'FPS: ' + data.fps.toFixed(1);
             } else {
-                alert('当前浏览器不支持 HLS 播放');
-                stopPlayback();
+                frameCount++;
+                const now = performance.now();
+                if (now - lastFpsTime >= 1000) {
+                    fpsDisplay.textContent = 'FPS: ' + (frameCount * 1000 / (now - lastFpsTime)).toFixed(1);
+                    frameCount = 0;
+                    lastFpsTime = now;
+                }
             }
-        }
 
-        // 停止播放并清理
-        function stopPlayback() {
-            if (manifestPollAbortController) {
-                manifestPollAbortController.abort();
+            if (!renderScheduled) {
+                renderScheduled = true;
+                requestAnimationFrame(render);
             }
-            if (hls) {
-                hls.destroy();
-                hls = null;
+        });
+
+        // 清空画面
+        function clearVideo() {
+            latestFrame = null;
+            if (lastBlobUrl) {
+                URL.revokeObjectURL(lastBlobUrl);
+                lastBlobUrl = null;
             }
-            currentHlsUrl = null;
             videoFrame.removeAttribute('src');
-            videoFrame.load();
-            fpsDisplay.textContent = '已停止';
+            frameCount = 0;
+            lastFpsTime = performance.now();
         }
 
-        // 监听流启动事件，获取 HLS 地址并播放
+        // 流启动成功
         socket.on('stream_prepared', function(data) {
-            // 原有：刷新快照列表
+            // 刷新快照列表
             loadSnapshots();
-
-            // 播放 HLS（内部会先探测 manifest 就绪，再启动 hls.js）
-            if (data.hls_url) {
-                console.log('收到 HLS 地址:', data.hls_url);
-                playHls(data.hls_url);
-            } else {
-                console.error('未收到 HLS 地址');
-                alert('启动流失败：未返回播放地址');
-                stopPlayback();
-                startBtn.disabled = false;
-                stopBtn.disabled = true;
-            }
+            fpsDisplay.textContent = '等待画面...';
         });
 
         // 处理错误
         socket.on('stream_error', function(data) {
             console.error('流错误:', data.error);
             alert('错误: ' + data.error);
-            stopPlayback();
+            clearVideo();
+            fpsDisplay.textContent = '已停止';
             startBtn.disabled = false;
             stopBtn.disabled = true;
         });
@@ -598,8 +518,8 @@
                 return;
             }
 
-            // 停止之前的播放
-            stopPlayback();
+            // 清空之前的画面
+            clearVideo();
 
             // 发送启动流请求
             socket.emit('start_stream', { jobId: currentJobId, rtsp_url: rtspUrlInput.value });
@@ -611,13 +531,14 @@
         // 停止播放
         stopBtn.addEventListener('click', function() {
             socket.emit('stop_stream', { jobId: currentJobId });
-            stopPlayback();
+            clearVideo();
+            fpsDisplay.textContent = '已停止';
             startBtn.disabled = false;
             stopBtn.disabled = true;
         });
 
         // 默认示例 RTSP 地址
-        rtspUrlInput.value = 'rtsp://192.168.1.118:9090/dss/monitor/param?cameraid=1000003%240&substream=1';
+        rtspUrlInput.value = 'D:/原始视频素材/9.29/resize/1.mp4';
     });
 
     // ==================== 事件快照相关代码（保持不变） ====================

@@ -177,13 +177,12 @@ class VisionModel:
             max_queue_size=1000,
         )
 
-        self.async_encoder = AsyncStreamEncoder(
+        self.async_encoder = AsyncFrameEncoder(
             client_id,
             self.stream_service,
             60,
             mode=self.source_path[:4],
-            fps=self.fps,
-            device_id=self.device_id
+            fps=self.fps
         )
 
         self.snapshoter = SnapshotReasoner(
@@ -698,7 +697,9 @@ class VisionModel:
                 
 
             
-                info_txt = "" if (not info_txt_list) or (cls ==5 or cls == 6) else info_txt_list[idx]
+                #info_txt = "" if (not info_txt_list) or (cls ==5 or cls == 6) else info_txt_list[idx]
+                info_txt = "" if (not info_txt_list) else info_txt_list[idx]
+
                 self.annotator.draw_custom_box(xyxy, info_txt, color=colors(cls))
 
         return self.annotator.result()
