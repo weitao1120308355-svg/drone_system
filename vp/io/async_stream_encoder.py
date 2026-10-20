@@ -8,6 +8,7 @@ import threading
 import time
 from urllib.parse import urlparse, urlunparse
 import cv2
+import os
 from vp.logging_config import setup_logger
 logger = setup_logger()
 
@@ -24,7 +25,8 @@ class AsyncStreamEncoder:
         self.mode = mode
         self.fps = fps
         #self.interval = 1 / fps
-        self.rtsp_url = f"{rtsp_base_url}/{self.client_id}/{self.device_id}"
+        self.rtsp_base_url = os.getenv('MEDIAMTX_RTSP', 'rtsp://192.168.1.220:8554/live')
+        self.rtsp_url = f"{self.rtsp_base_url}/{self.client_id}/{self.device_id}"
 
         self.hls_url = self.rtsp_to_hls(self.rtsp_url, hls_port=8888)
         self.stream_played = False  # 标记流是否已播放过，避免重复发送 stream_prepared
