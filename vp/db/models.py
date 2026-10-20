@@ -1,0 +1,80 @@
+"""
+数据库表定义
+
+用 Python 类描述每张表，SQLAlchemy 负责翻译成数据库结构。
+字段后的 `Mapped[...]` 说明类型；`Optional[X]` 表示该列可以为空。
+（用 Optional 而非 `X | None`，以兼容 Python 3.9。）
+"""
+
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from vp.db.database import Base
+
+
+class Event(Base):
+    """事件 / 快照记录
+
+    设计：共有字段做成真实列（方便筛选/排序）；
+    类别专属属性统一放进 attributes(JSON 列)，各行的键不必固定。
+    """
+    __tablename__ = 'events'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(128), index=True)
+    trigger_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
+    category: Mapped[str] = mapped_column(String(64), index=True)
+
+    # 检测阶段
+    det_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    # VLM 分析阶段（各类别共有的结构化字段）
+    is_real: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)                 # 判定 真实/误检
+    analysis_confidence: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)   # 置信度 高/中/低
+    severity: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)              # 严重等级 低/中/高
+    suggestion: Mapped[Optional[str]] = mapped_column(Text, nullable=True)                  # 处置建议
+
+    # 类别专属属性（JSON,键不必固定：plate/velocity/pose/load_state/sign_type/crack_risk...）
+    attributes: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True, default=dict)
+
+    # 其他
+    image_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    analyze_result: Mapped[Optional[str]] = mapped_column(Text, nullable=True)              # 完整 markdown 原文
+
+
+class VideoRun(Base):
+    """视频 / 运行历史"""
+    __tablename__ = 'video_runs'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
+    rtsp_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    duration: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    frame_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    vlm_time: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    video_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
+
+class Config(Base):
+    """系统配置（键值对，如 RTSP 地址、阈值等）"""
+    __tablename__ = 'config'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class User(Base):
+    """用户（登录功能后续再实现，表先建好）"""
+    __tablename__ = 'users'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    role: Mapped[str] = mapped_column(String(32), default='user')
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

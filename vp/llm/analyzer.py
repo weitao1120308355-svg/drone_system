@@ -10,7 +10,7 @@ import threading
 import time
 from io import BytesIO
 
-from vp.llm.markdown import extract_info
+from vp.llm.markdown import extract_info, parse_analyze_result
 from vp.logging_config import setup_logger
 logger = setup_logger()
 
@@ -294,7 +294,35 @@ class LLM_Analyzer:
         # 传入 write_to_file 参数，边生成边写入文件
         analyze_results = self.infer(final_prompt, img_list, write_to_file=result_path)
 
+        # VLM 分析完成 → 回填数据库(失败不影响已入库的 YOLO 字段,也不影响返回)
+        self._backfill_to_db(event_dir, item_id, class_name, analyze_results)
+
         return analyze_results
+
+    def _backfill_to_db(self, event_dir, item_id, class_name, analyze_results):
+        """
+        VLM 分析完成后,把结果回填到 events 表。
+        client_id 从事件目录路径 snapshots/<client_id>/<event_name> 推出。
+        任何失败都只记日志、不抛出 —— 分析结果已写入 analyze_results.md,YOLO 字段不受影响。
+        """
+        try:
+            from vp.db.repo import update_event_analysis  # 延迟导入,避免启动期循环依赖
+
+            normalized = os.path.normpath(str(event_dir))
+            client_id = os.path.basename(os.path.dirname(normalized))
+
+            parsed = parse_analyze_result(analyze_results)
+            fields = dict(parsed)
+            fields['analyze_result'] = analyze_results if analyze_results else None
+
+            update_event_analysis(
+                session_id=client_id,
+                trigger_id=item_id,
+                category=class_name,
+                **fields,
+            )
+        except Exception as e:
+            logger.error("[DB] VLM回填异常 event_dir=%s: %s", event_dir, e)
 
     def get_evenlist(self, client_id):
         """

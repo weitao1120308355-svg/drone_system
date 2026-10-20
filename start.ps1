@@ -23,6 +23,9 @@ $env:VP_DEFAULT_VIDEO = ""
 # Output directory for processed videos.
 $env:VP_VIDEO_RESULTS_DIR = "video_results"
 
+# SQLite database file location (default: project root \ vp_data.db).
+$env:VP_DB_PATH = "vp_data.db"
+
 # =========================
 # Model config
 # =========================

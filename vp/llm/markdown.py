@@ -105,3 +105,48 @@ def extract_info(s: str):
     if match:
         return match.group(1), match.group(2)
     return None, None
+
+
+def parse_analyze_result(md_text: str) -> dict:
+    """
+    从 VLM 的结构化 markdown 输出里提取可入库的字段。
+
+    只依赖提示词里固定的「- 键：值」行;措辞若变化,最多让单个键提取不到(返回 None),
+    不会抛异常。兼容中文/英文冒号。
+
+    返回:
+        {'is_real': bool|None,
+         'analysis_confidence': '高'|'中'|'低'|None,
+         'severity': '低'|'中'|'高'|None,
+         'suggestion': str|None}
+    """
+    result = {'is_real': None, 'analysis_confidence': None,
+              'severity': None, 'suggestion': None}
+    if not md_text or not isinstance(md_text, str):
+        return result
+
+    # is_real ← "- 判定：真实 / 误检"
+    m = re.search(r'判定\s*[：:]\s*(.+)', md_text)
+    if m:
+        val = m.group(1).strip()
+        if '误检' in val:
+            result['is_real'] = False        # 含「误检」→ 保守判误检
+        elif '真实' in val:
+            result['is_real'] = True
+
+    # analysis_confidence ← "- 置信度：高 / 中 / 低"
+    m = re.search(r'置信度\s*[：:]\s*(高|中|低)', md_text)
+    if m:
+        result['analysis_confidence'] = m.group(1)
+
+    # severity ← "- 严重等级：低 / 中 / 高"
+    m = re.search(r'严重等级\s*[：:]\s*(低|中|高)', md_text)
+    if m:
+        result['severity'] = m.group(1)
+
+    # suggestion ← "- 处置建议：……"
+    m = re.search(r'处置建议\s*[：:]\s*(.+)', md_text)
+    if m:
+        result['suggestion'] = m.group(1).strip()
+
+    return result

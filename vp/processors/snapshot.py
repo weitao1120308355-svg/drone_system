@@ -240,6 +240,7 @@ class SnapshotReasoner:
 
                 if state["save_count"] >= self.capture_count:
                     self._save_event_txt(event_key, state)
+                    self._record_event_to_db(event_key, state)   # ← 事件成型,写入数据库
                     to_remove.append(event_key)
                     logger.debug("[%s] 事件完成，已保存 %d 张图片 + 1 个 txt",
                                  event_key, self.capture_count)
@@ -328,6 +329,65 @@ class SnapshotReasoner:
                          event_key, txt_path, len(state['txt_lines']))
         except Exception as e:
             logger.error("[%s] 保存TXT失败: %s", event_key, e)
+
+    def _build_attributes(self, item_info: dict) -> dict:
+        """从 item_info 里抽取类别专属属性,统一放进 attributes(JSON)。
+        只取确实存在的键,没有的自动跳过 —— 不同类别放不同键。"""
+        attrs = {}
+        if item_info.get('velocity') is not None:
+            try:
+                attrs['velocity'] = round(float(item_info['velocity']), 2)
+            except (TypeError, ValueError):
+                pass
+        if item_info.get('Pose') is not None:
+            attrs['pose'] = item_info['Pose']
+        if item_info.get('plate') is not None:
+            attrs['plate'] = item_info['plate']
+        if item_info.get('p_w') is not None:
+            attrs['box_w'] = item_info['p_w']
+        if item_info.get('p_h') is not None:
+            attrs['box_h'] = item_info['p_h']
+        return attrs
+
+    def _record_event_to_db(self, event_key: str, state: dict):
+        """事件完成时写入 Event 表。
+        只填此刻能确定的字段;is_real/severity/suggestion/analyze_result
+        留空,待 VLM 分析完成后回填(下一步实现)。"""
+        from vp.db import Event, SessionLocal  # 延迟导入,避免启动期循环依赖
+
+        item_info = state.get("item_info") or {}
+        category = item_info.get('class_name')
+        item_id = state.get('item_id')
+
+        try:
+            det_conf = float(item_info.get('conf', 0) or 0)
+        except (TypeError, ValueError):
+            det_conf = None
+
+        event_name = state.get('event_name')
+        image_path = os.path.join('snapshots', self.client_id, event_name, '1.jpg') \
+            if event_name else None
+
+        e = Event(
+            session_id=self.client_id,
+            trigger_id=str(item_id) if item_id is not None else None,
+            category=category,
+            det_confidence=det_conf,
+            image_path=image_path,
+            attributes=self._build_attributes(item_info),
+        )
+
+        db = SessionLocal()
+        try:
+            db.add(e)
+            db.commit()
+            logger.info("[DB] 事件已入库 id=%s cat=%s session=%s attrs=%s",
+                        e.id, category, self.client_id, e.attributes)
+        except Exception as ex:
+            db.rollback()
+            logger.error("[DB] 事件入库失败 event_key=%s: %s", event_key, ex)
+        finally:
+            db.close()
 
     def enqueue_frame(self, items_info, items_info_txt_list, frame):
         """主线程调用的入队接口"""

@@ -9,6 +9,7 @@ import time
 
 from vp.llm import LLM_Analyzer
 from vp.logging_config import setup_logger
+from vp.streaming.vision_model import VisionModel
 logger = setup_logger()
 
 
@@ -19,7 +20,7 @@ def _env_bool(name, default=False):
     return value.strip().lower() not in {"0", "false", "no", "off", "disable", "disabled"}
 
 
-from vp.streaming.vision_model import VisionModel
+
 
 
 class StreamService:
@@ -165,7 +166,6 @@ class StreamService:
         self.connect_num += 1
         logger.info("客户端连接, id: %s, 当前连接数量: %d", client_id, self.connect_num)
 
-
     def handle_disconnect(self, client_id):
 
         self.connect_num = max(0, self.connect_num - 1)
@@ -230,6 +230,11 @@ class StreamService:
                 'device_id': meta.get('device_id'),
             }, room=client_id)
         self._stream_meta.pop(client_id, None)
+
+
+
+
+
 
 
 # 全局单例

@@ -39,5 +39,9 @@ def create_app():
     from vp.web import routes
     routes.register(app, socketio)
 
+    # 初始化数据库（建表，已存在的表不受影响）
+    from vp.db import init_db
+    init_db()
+
     logger.info("Flask 应用创建完成")
     return app, socketio

@@ -8,6 +8,17 @@ from flask import render_template, request, send_from_directory, jsonify
 
 from vp.llm import simple_markdown
 from vp.logging_config import setup_logger
+<<<<<<< Updated upstream
+=======
+import subprocess
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+<<<<<<< Updated upstream
+=======
+
+>>>>>>> Stashed changes
+>>>>>>> Stashed changes
 logger = setup_logger()
 
 # 全局占位符，由 register() 填充
@@ -125,6 +136,39 @@ def register(app, socketio):
 
         return jsonify(result)
 
+    @app.route('/api/events')
+    def api_get_events():
+        # 从数据库查询事件记录（只读，倒序，最多 200 条）
+        from vp.db import Event, SessionLocal
+
+        db = SessionLocal()
+        try:
+            rows = db.query(Event).order_by(Event.timestamp.desc()).limit(200).all()
+
+            def to_dict(e):
+                return {
+                    'id': e.id,
+                    'session_id': e.session_id,
+                    'trigger_id': e.trigger_id,
+                    'timestamp': e.timestamp.isoformat() if e.timestamp else None,
+                    'category': e.category,
+                    'det_confidence': e.det_confidence,
+                    'is_real': e.is_real,
+                    'analysis_confidence': e.analysis_confidence,
+                    'severity': e.severity,
+                    'suggestion': e.suggestion,
+                    'attributes': e.attributes or {},
+                    'image_path': e.image_path,
+                    'analyze_result': e.analyze_result,
+                }
+
+            return jsonify({'events': [to_dict(e) for e in rows]})
+        except Exception as ex:
+            logger.error("api_get_events 查询失败: %s", ex)
+            return jsonify({'error': str(ex)}), 500
+        finally:
+            db.close()
+
     # ==================== Socket.IO 事件 ====================
 
     @socketio.on('connect')
@@ -165,3 +209,26 @@ def register(app, socketio):
         pass
 
     logger.info("Web 路由注册完成")
+<<<<<<< Updated upstream
+=======
+
+
+
+<<<<<<< Updated upstream
+
+=======
+>>>>>>> Stashed changes
+def get_git_version() -> dict:
+    VERSION = "v1.0"
+    BJ_TZ = timezone(timedelta(hours=8))
+    cwd = Path(__file__).resolve().parent
+    try:
+        ts = subprocess.check_output(
+            ["git", "log", "-1", "--format=%ct"],
+            cwd=cwd, stderr=subprocess.DEVNULL, timeout=3,
+        ).decode().strip()
+        commit_time = datetime.fromtimestamp(int(ts), BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        commit_time = "unknown"
+    return {"version": VERSION, "commit_time": commit_time}
+>>>>>>> Stashed changes
