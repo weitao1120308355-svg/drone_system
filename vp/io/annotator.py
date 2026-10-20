@@ -11,9 +11,9 @@ import cv2
 from vp.logging_config import setup_logger
 logger = setup_logger()
 
-
+FONT_PATH = "fonts/msyh.ttc"
 class M_Annotator(Annotator):
-    def __init__(self, im, line_width=None, font_size=None, font="Arial.ttf", pil=False, example="abc"):
+    def __init__(self, im, line_width=None, font_size=None, font=FONT_PATH, pil=False, example="abc"):
         super().__init__(im, line_width, font_size, font, pil, example)
         self.font_size = font_size
         #初始化当前图片的宽高：

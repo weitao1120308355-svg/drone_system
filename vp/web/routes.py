@@ -8,6 +8,10 @@ from flask import render_template, request, send_from_directory, jsonify
 
 from vp.llm import simple_markdown
 from vp.logging_config import setup_logger
+import subprocess
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
 logger = setup_logger()
 
 # 全局占位符，由 register() 填充
@@ -131,8 +135,10 @@ def register(app, socketio):
     def handle_connect():
         client_id = request.sid
         stream_service.handle_connect(client_id)
+        code_info = get_git_version()
         socketio.emit('connection_status', {
             'status': 'connected',
+            'code_info':code_info,
             'client_id': request.sid,
         })
 
@@ -165,3 +171,20 @@ def register(app, socketio):
         pass
 
     logger.info("Web 路由注册完成")
+
+
+
+
+def get_git_version() -> dict:
+    VERSION = "v1.0"
+    BJ_TZ = timezone(timedelta(hours=8))
+    cwd = Path(__file__).resolve().parent
+    try:
+        ts = subprocess.check_output(
+            ["git", "log", "-1", "--format=%ct"],
+            cwd=cwd, stderr=subprocess.DEVNULL, timeout=3,
+        ).decode().strip()
+        commit_time = datetime.fromtimestamp(int(ts), BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        commit_time = "unknown"
+    return {"version": VERSION, "commit_time": commit_time}

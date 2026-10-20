@@ -944,6 +944,7 @@ class VisionModel:
 
         if cls_name in ocr_classes and self.ocr_processor is not None:
             ocr_txt = self.ocr_processor(orig_img, box, track_id, frame_idx, cp_flag=False)
+            item_info['plate'] = ocr_txt
             ocr_txt += info_enter
             if pil:
                 ocr_txt = "字符:" + ocr_txt
