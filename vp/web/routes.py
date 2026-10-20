@@ -8,17 +8,11 @@ from flask import render_template, request, send_from_directory, jsonify
 
 from vp.llm import simple_markdown
 from vp.logging_config import setup_logger
-<<<<<<< Updated upstream
-=======
 import subprocess
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-<<<<<<< Updated upstream
-=======
 
->>>>>>> Stashed changes
->>>>>>> Stashed changes
 logger = setup_logger()
 
 # 全局占位符，由 register() 填充
@@ -209,15 +203,10 @@ def register(app, socketio):
         pass
 
     logger.info("Web 路由注册完成")
-<<<<<<< Updated upstream
-=======
 
 
 
-<<<<<<< Updated upstream
 
-=======
->>>>>>> Stashed changes
 def get_git_version() -> dict:
     VERSION = "v1.0"
     BJ_TZ = timezone(timedelta(hours=8))
@@ -231,4 +220,3 @@ def get_git_version() -> dict:
     except Exception:
         commit_time = "unknown"
     return {"version": VERSION, "commit_time": commit_time}
->>>>>>> Stashed changes
