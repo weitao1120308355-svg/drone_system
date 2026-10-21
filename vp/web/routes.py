@@ -169,8 +169,10 @@ def register(app, socketio):
     def handle_connect():
         client_id = request.sid
         stream_service.handle_connect(client_id)
+        code_info = get_git_version()
         socketio.emit('connection_status', {
             'status': 'connected',
+            'code_info':code_info,
             'client_id': request.sid,
         })
 

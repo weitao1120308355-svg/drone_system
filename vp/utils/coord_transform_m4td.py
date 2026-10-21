@@ -419,30 +419,71 @@ def pixel_to_world_debug(
     }
 
 
+def _trimmed_mean(values: Sequence[float], trim_ratio: float = 0.2) -> float:
+    """去尾平均：排序后砍掉两端各 trim_ratio 比例的数据，取中间部分的平均。"""
+    n = len(values)
+    if n == 0:
+        raise ValueError("values must not be empty")
+    sorted_v = sorted(values)
+    k = int(n * trim_ratio)
+    middle = sorted_v[k:n - k] if n - 2 * k > 0 else sorted_v
+    return float(np.mean(middle))
+
+
 def calculate_velocity(
     world_xyt_history: Sequence[Sequence[float]],
     drone_speed: float = 0.0,
     fps: float = DEFAULT_FPS,
-) -> float:
+    min_time_span: float = 0.0,
+    trim_ratio: float = 0.2,
+) -> Optional[float]:
     """
-    速度计算，签名与老代码 calculate_velocity 一致（与相机无关，原样沿用）。
+    速度计算：窗口内相邻点两两组成区间算出 (vx, vy)，再做去尾平均。
     world_xyt_history 中每个点为 [x, y, frame_idx]；返回 m/s（需 km/h 外部 ×3.6）。
+
+    为什么不用首末端点法：窗口存了 N 个点却只用 2 个，单个坏点（框跳变/
+    ID 切换/遥测台阶）就 100% 污染结果。为什么不用纯平均：平均对高斯噪声
+    最优，但对单向污染无界（一个坏区间就能把均值拖到几十 km/h）。去尾平均
+    砍掉两端各 trim_ratio 的区间后取平均，干净时接近平均的最优性，污染时
+    只要坏区间占比 < trim_ratio 就不影响结果。
+    注意必须对 (vx, vy) 分量分别聚合（往返跳变正负可抵消），不能对速率
+    标量聚合（无法抵消且低速时恒正偏）。
+
+    min_time_span: 首末点最小时间跨度（秒）。映射噪声（米级）大小基本固定，
+    速度误差 ≈ 噪声/Δt，跨度越短放大越狠（frame_diff=1 时 2 m 噪声 ≈ 176 km/h
+    假速度）。跨度不足返回 None，表示"数据不足，本次不计算"，
+    调用方应沿用上次有效速度而不是显示 0。
     """
     if len(world_xyt_history) < 2:
-        return 0.0
+        return None
     if fps <= 0:
         raise ValueError("fps must be positive")
 
-    delta = np.array(world_xyt_history[-1], dtype=float) - np.array(
-        world_xyt_history[0], dtype=float
-    )
+    points = np.asarray(world_xyt_history, dtype=float)
+    delta = points[-1] - points[0]
     frame_diff = delta[2]
     if frame_diff <= 0:
-        return 0.0
+        return None
 
     cost_t = frame_diff / fps
-    vx = delta[0] / cost_t
-    vy = delta[1] / cost_t + float(drone_speed)
+    if cost_t < min_time_span:
+        return None
+
+    # 相邻点两两组成区间，各自算 (vx, vy)；frame_idx 不前进的区间跳过
+    vx_list = []
+    vy_list = []
+    for dx, dy, df in np.diff(points, axis=0):
+        if df <= 0:
+            continue
+        dt = df / fps
+        vx_list.append(dx / dt)
+        vy_list.append(dy / dt)
+
+    if not vx_list:
+        return None
+
+    vx = _trimmed_mean(vx_list, trim_ratio)
+    vy = _trimmed_mean(vy_list, trim_ratio) + float(drone_speed)
 
     speed = float(np.sqrt(vx ** 2 + vy ** 2))
     if delta[1] < 0:
@@ -553,6 +594,7 @@ def run_demo() -> None:
         world_history,
         drone_speed=drone_cases[0]["horizontalSpeed"],
         fps=DEFAULT_FPS,
+        min_time_span=0.0,  # demo 仅 2 点 5 帧跨度，关闭时间门限
     )
     print("\n=== 速度计算 ===")
     print(f"world_xyt_history={world_history}")
