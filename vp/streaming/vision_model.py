@@ -201,6 +201,8 @@ class VisionModel:
         self.direction_edge_margin = 0.2  # 距离边缘超过此比例才算安全
         self.min_direction_frames = 3  # 用于判断方向的最少帧数
         self.gc_interval = 10.0
+        self.max_reasonable_speed_km_h = 150.0  # 速度上限，超过视为计算异常（近地平线抖动/云台运动/ID切换），丢弃不更新
+        self.min_speed_time_span = 0.4  # 计算速度所需的最小时间跨度（秒），跨度不足时映射噪声被 1/Δt 放大，本次不计算
 
         self.simu_debug = False  # 是否启用模拟数据调试模式
         self.fake_items_count = 0
@@ -881,6 +883,7 @@ class VisionModel:
                         all_in_safe = False
                         break
 
+            voc_real_km_h = None
             if world_xyt is not None and len(world_xyt_list) >= 2 and all_in_safe:
                 fly_speed = drone_info['horizontalSpeed']
 
@@ -888,17 +891,34 @@ class VisionModel:
                     world_xyt_list,
                     drone_speed=fly_speed,
                     fps=self._get_mapping_fps(),
+                    min_time_span=self.min_speed_time_span,
                 )
-                voc_real_km_h = abs(voc_real * 3600 / 1e3)
 
                 # 原速度计算调用：
                 # voc_real = velocity_caculate(world_xyt_list, voc_bias=fly_speed)
                 # voc_real_km_h = abs(voc_real * 3600 / 1e3)
 
-                if abs(voc_real_km_h) <= 5:
-                    voc_real_km_h = 0 if voc_real_km_h < 2 else voc_real_km_h / 5
+                # voc_real 为 None 表示时间跨度不足 min_speed_time_span，本次不计算，沿用上次有效值
+                if voc_real is not None:
+                    km_h = abs(voc_real * 3600 / 1e3)
 
-                self.last_valid_speed[track_id] = voc_real_km_h
+                    if km_h > self.max_reasonable_speed_km_h:
+                        # 异常速度，丢弃本次计算，沿用上次有效值，不更新 last_valid_speed
+                        logger.warning(
+                            "track_id=%s 计算速度 %.1f km/h 超过上限 %.1f km/h，丢弃",
+                            track_id, km_h, self.max_reasonable_speed_km_h,
+                        )
+                    else:
+                        if km_h <= 5:
+                            km_h = 0 if km_h < 2 else km_h / 5
+                        voc_real_km_h = km_h
+                        self.last_valid_speed[track_id] = voc_real_km_h
+
+            # 本次未算出有效速度时，沿用上次有效值；没有则显示暂无
+            if voc_real_km_h is None and track_id in self.last_valid_speed:
+                voc_real_km_h = self.last_valid_speed[track_id]
+
+            if voc_real_km_h is not None:
                 item_info['velocity'] = voc_real_km_h
                 if not pil:
                     item_speed_txt = f"speed: {voc_real_km_h:.1f} Km/h" + info_enter
@@ -906,20 +926,11 @@ class VisionModel:
                     item_speed_txt = f"目标速度: {voc_real_km_h:.1f} Km/h" + info_enter
                 item_info_txt += item_speed_txt
             else:
-                if track_id in self.last_valid_speed:
-                    voc_real_km_h = self.last_valid_speed[track_id]
-                    item_info['velocity'] = voc_real_km_h
-                    if not pil:
-                        item_speed_txt = f"speed: {voc_real_km_h:.1f} Km/h" + info_enter
-                    else:
-                        item_speed_txt = f"目标速度: {voc_real_km_h:.1f} Km/h" + info_enter
-                    item_info_txt += item_speed_txt
+                if not pil:
+                    item_speed_txt = f"Speed:None " + info_enter
                 else:
-                    if not pil:
-                        item_speed_txt = f"Speed:None " + info_enter
-                    else:
-                        item_speed_txt = f"目标速度:暂无 " + info_enter
-                    item_info_txt += item_speed_txt
+                    item_speed_txt = f"目标速度:暂无 " + info_enter
+                item_info_txt += item_speed_txt
 
         if cls_name in pose_classes:
             if pil:
