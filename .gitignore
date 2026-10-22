@@ -18,6 +18,9 @@ img_for_analyze/
 .vscode/
 .claude/settings.local.json
 
+#doc
+/docs
+
 # Large local assets / model binaries / video inputs
 model_bin/
 LLM_vedio/

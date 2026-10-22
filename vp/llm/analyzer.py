@@ -167,7 +167,7 @@ class LLM_Analyzer:
 
             logger.debug(f"......正在处理第:{e_idx + 1}个事件......")
 
-            cur_res = self.get_one_event_analyze(event_dir=event_dir)
+            cur_res = self.get_one_event_analyze(event_dir=event_dir, client_id=client_id)
             history_list.append(cur_res)
 
         #事件推理完成之后计算推理事件和分均速度
@@ -256,7 +256,7 @@ class LLM_Analyzer:
 
         return (image_list, txt_content)
 
-    def get_one_event_analyze(self, event_dir):
+    def get_one_event_analyze(self, event_dir, client_id=None):
         """
         输入:事件路径
         获取1个事件的分析结果
@@ -295,21 +295,26 @@ class LLM_Analyzer:
         analyze_results = self.infer(final_prompt, img_list, write_to_file=result_path)
 
         # VLM 分析完成 → 回填数据库(失败不影响已入库的 YOLO 字段,也不影响返回)
-        self._backfill_to_db(event_dir, item_id, class_name, analyze_results)
+        self._backfill_to_db(event_dir, item_id, class_name, analyze_results, client_id=client_id)
 
         return analyze_results
 
-    def _backfill_to_db(self, event_dir, item_id, class_name, analyze_results):
+    def _backfill_to_db(self, event_dir, item_id, class_name, analyze_results, client_id=None):
         """
         VLM 分析完成后,把结果回填到 events 表。
-        client_id 从事件目录路径 snapshots/<client_id>/<event_name> 推出。
+        client_id 优先用上游传入的值(get_client_analyze 手里就有,最可靠);
+        未传入时才回退为从事件目录 snapshots/<client_id>/<event_name> 反推(兜底)。
         任何失败都只记日志、不抛出 —— 分析结果已写入 analyze_results.md,YOLO 字段不受影响。
         """
         try:
             from vp.db.repo import update_event_analysis  # 延迟导入,避免启动期循环依赖
 
-            normalized = os.path.normpath(str(event_dir))
-            client_id = os.path.basename(os.path.dirname(normalized))
+            if not client_id:
+                # 兜底:上游没给 client_id 时,才从事件目录路径反推
+                client_id = os.path.basename(os.path.dirname(os.path.normpath(str(event_dir))))
+            if not client_id:
+                logger.warning("[DB] VLM回填跳过: 无法确定 client_id event_dir=%s", event_dir)
+                return
 
             parsed = parse_analyze_result(analyze_results)
             fields = dict(parsed)
