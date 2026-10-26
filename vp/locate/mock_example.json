@@ -1,0 +1,11 @@
+{
+  "dock_lat": 31.2304,
+  "dock_lon": 121.4737,
+  "dock_alt": 150.0,
+  "flight_alt": 50.0,
+  "speed_mps": 5.0,
+  "heading_deg": 90.0,
+  "pitch_deg": -66.0,
+  "total_zoom": 8.0,
+  "height_bias": 12.0
+}

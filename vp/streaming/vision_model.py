@@ -419,6 +419,14 @@ class VisionModel:
                     result_data = self.result_queue.get()
                     results = result_data['result']
                     frame_idx = result_data['frame_idx']
+
+                    # 本地 mock 遥测：按 frame_idx 推进轨迹、刷新 drone_info；未启用时无副作用
+                    try:
+                        from vp.locate import mock_telemetry as _mock_tel
+                        _mock_tel.update_frame(self.stream_service, self.client_id, frame_idx)
+                    except Exception as e:
+                        logger.debug("mock 遥测逐帧刷新跳过: %s", e)
+
                     frame = results.orig_img
 
                     if post_process_loops == 0:
@@ -786,6 +794,16 @@ class VisionModel:
             item_info['r_location_xy'] = [str(world_xy[0]), str(world_xy[1])]
         else:
             item_info['r_location_xy'] = [None, None]
+        # 地理定位(经纬度)：遥测含 lat/lon/heading 时才计算（真实遥测或本地 mock）；
+        # 字段缺失时 world_to_geo 返回 None，静默跳过，不影响现有链路。
+        if world_xy is not None:
+            try:
+                from vp.locate.geodetic import world_to_geo  # 延迟导入,避免启动期依赖
+                geo = world_to_geo(world_xy, drone_info, height_bias=self.height_bias)
+                if geo is not None:
+                    item_info['geo'] = geo
+            except Exception as e:
+                logger.debug("geo 转换跳过: %s", e)
         item_info['p_location_xy'] = [str(x), str(self.video_height - y)]
         item_info['p_size'] = str(w * h)
         item_info['p_w'] = str(w)

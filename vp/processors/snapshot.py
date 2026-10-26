@@ -6,6 +6,8 @@
 import os
 import queue
 import threading
+import time
+from collections import deque
 from datetime import datetime
 from queue import Queue
 from typing import List
@@ -50,8 +52,16 @@ class SnapshotReasoner:
         self.event_conf_threshold = 0.4
 
         # === 新增：速度/尺寸触发阈值，None 表示不启用 ===
-        self.speed_threshold = None         # 例如 50.0，单位与 item_info['speed'] 一致
+        self.speed_threshold = None         # 例如 50.0，单位与 item_info['velocity'] 一致(km/h)
         self.size_threshold = None          # 例如 10000，单位为像素面积 w*h
+
+        # === 违停检测（速度滑动窗口）===
+        self.illegal_parking_cls = {"car", "truck", "watering truck"}  # 只针对车辆类
+        self.parking_window_secs = 5.0        # 时间窗口(s)：要求持续静止的时长
+        self.parking_speed_eps = 0.5          # km/h：速度低于此视为静止(防浮点)
+        self.parking_speed_field = 'velocity'  # 速度字段名(以 vision_model 实际写入为准)
+        self.parking_state = {}               # {id: {'first_seen':t0,'window':deque[(t,v)],'frame':n}}
+        self.parking_state_max_age = 600      # 帧：目标多久没出现就清理其状态
 
         # 多事件并行支持
         self.active_events = {}
@@ -82,7 +92,7 @@ class SnapshotReasoner:
         if self.speed_threshold is None:
             return False, 'speed_exceed'
         try:
-            speed = float(item_info.get('speed', 0))
+            speed = float(item_info.get('velocity', 0))   # vision_model 实际写入的是 velocity
         except (TypeError, ValueError):
             return False, 'speed_exceed'
         return speed > self.speed_threshold, 'speed_exceed'
@@ -98,6 +108,33 @@ class SnapshotReasoner:
             return False, 'size_exceed'
         return (w * h) > self.size_threshold, 'size_exceed'
 
+    def _check_illegal_parking_trigger(self, item_info: dict) -> tuple[bool, str]:
+        """条件(违停):车辆目标连续 5s 内速度均≈0。
+        per-target 维护速度滑动窗口(按真实时间,不依赖帧率)。
+        每帧调用一次,追加一条(时间戳,速度);判定=持续观察满窗口时长 且 窗口内速度全<阈值。"""
+        if item_info.get('class_name') not in self.illegal_parking_cls:
+            return False, 'illegal_parking'
+        try:
+            v = float(item_info.get(self.parking_speed_field, 0) or 0)
+        except (TypeError, ValueError):
+            return False, 'illegal_parking'   # 速度缺失→不判(宁漏勿误)
+
+        now = time.monotonic()
+        id_ = item_info['id']
+        st = self.parking_state.get(id_)
+        if st is None:
+            st = {'first_seen': now, 'window': deque(), 'frame': self.frame_counter}
+            self.parking_state[id_] = st
+        st['frame'] = self.frame_counter
+
+        st['window'].append((now, v))
+        while st['window'] and now - st['window'][0][0] > self.parking_window_secs:
+            st['window'].popleft()
+
+        continuous = (now - st['first_seen']) >= self.parking_window_secs
+        all_still = all(vv < self.parking_speed_eps for _, vv in st['window'])
+        return (continuous and all_still), 'illegal_parking'
+
     def event_judgment(self, items_info):
         """返回本帧所有可以触发新事件的目标列表"""
         new_events = []
@@ -108,6 +145,12 @@ class SnapshotReasoner:
                        if self.frame_counter - v["frame"] > self.reported_id_max_age]  # 修改
         for uid in expired_ids:
             del self.reported_ids[uid]
+
+        # 清理已消失(超时未再出现)目标的违停滑动窗口
+        expired_parking = [uid for uid, st in list(self.parking_state.items())
+                           if self.frame_counter - st["frame"] > self.parking_state_max_age]
+        for uid in expired_parking:
+            del self.parking_state[uid]
 
         # 更新ID累积出现帧数
         for item_info in items_info:
@@ -128,6 +171,7 @@ class SnapshotReasoner:
             self._check_class_trigger,
             self._check_speed_trigger,
             self._check_size_trigger,
+            self._check_illegal_parking_trigger,
         ]
 
         for item_info in items_info:
@@ -368,13 +412,23 @@ class SnapshotReasoner:
         image_path = os.path.join('snapshots', self.client_id, event_name, '1.jpg') \
             if event_name else None
 
+        geo = item_info.get('geo') or {}
+        attrs = self._build_attributes(item_info)
+        event_type = state.get('event_type')
+        if event_type:   # 触发类型(如 class_match / illegal_parking)塞进 attributes,便于在库里区分
+            attrs['event_type'] = event_type
         e = Event(
             session_id=self.client_id,
             trigger_id=str(item_id) if item_id is not None else None,
             category=category,
             det_confidence=det_conf,
             image_path=image_path,
-            attributes=self._build_attributes(item_info),
+            attributes=attrs,
+            lat=geo.get('lat'),
+            lon=geo.get('lon'),
+            alt_m=geo.get('alt_m'),
+            h_acc_m=geo.get('h_acc_m'),
+            v_acc_m=geo.get('v_acc_m'),
         )
 
         db = SessionLocal()
@@ -383,6 +437,12 @@ class SnapshotReasoner:
             db.commit()
             logger.info("[DB] 事件已入库 id=%s cat=%s session=%s attrs=%s",
                         e.id, category, self.client_id, e.attributes)
+            # 经纬度链路的成功信号：从这行直接判断 geo 链路通没通
+            if e.lat is not None and e.lon is not None:
+                logger.info("[DB] geo id=%s lat=%.6f lon=%.6f alt_m=%s h_acc=%s m v_acc=%s m",
+                            e.id, e.lat, e.lon, e.alt_m, e.h_acc_m, e.v_acc_m)
+            else:
+                logger.info("[DB] geo id=%s geo=none（遥测缺 lat/lon/heading 或该框像素未映射到地面）", e.id)
         except Exception as ex:
             db.rollback()
             logger.error("[DB] 事件入库失败 event_key=%s: %s", event_key, ex)

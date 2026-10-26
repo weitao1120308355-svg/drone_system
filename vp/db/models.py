@@ -9,7 +9,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Double, Float, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from vp.db.database import Base
@@ -41,6 +41,14 @@ class Event(Base):
     # 类别专属属性（JSON,键不必固定：plate/velocity/pose/load_state/sign_type/crack_risk...）
     attributes: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True, default=dict)
 
+
+    # 地理定位（WGS84）：遥测含 lat/lon/heading 时由 vp/locate/geodetic.py 计算
+    # 用 Double(64 位)：Float 是 32 位单精度，经纬度在 31°N 分辨率约 1m，与 h_acc 的 0.01m 精度矛盾
+    lat: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    lon: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    alt_m: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    h_acc_m: Mapped[Optional[float]] = mapped_column(Double, nullable=True)   # 水平精度 (米)
+    v_acc_m: Mapped[Optional[float]] = mapped_column(Double, nullable=True)   # 垂直精度 (米)
     # 其他
     image_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     analyze_result: Mapped[Optional[str]] = mapped_column(Text, nullable=True)              # 完整 markdown 原文

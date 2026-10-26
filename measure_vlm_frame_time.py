@@ -134,7 +134,7 @@ def main():
                     help="图片长边缩放上限；默认不缩放，与现有流程一致")
     ap.add_argument("--fps", type=float, default=None, help="测试视频帧率，用于估算")
     ap.add_argument("--k", type=int, nargs="*", default=[], help="抽帧间隔（帧），可填多个")
-    ap.add_argument("--csv", default="vlm_frame_time.csv", help="逐帧结果输出文件")
+    ap.add_argument("--csv", default="vp/llm/vlm_frame_time.csv", help="逐帧结果输出文件")
     args = ap.parse_args()
 
     prompt = DEFAULT_PROMPT
