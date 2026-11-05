@@ -206,11 +206,12 @@ def register(app, socketio):
         client_id = request.sid
         stream_service.handle_connect(client_id)
         code_info = get_git_version()
+        # 必须 room 定向：广播会让其他客户端的 sid 覆盖本连接的，前端靠它锁定会话
         socketio.emit('connection_status', {
             'status': 'connected',
             'code_info':code_info,
             'client_id': request.sid,
-        })
+        }, room=client_id)
 
     @socketio.on('disconnect')
     def handle_disconnect():
@@ -235,6 +236,9 @@ def register(app, socketio):
         if client_id in stream_service.active_streams:
             socketio.emit('stream_stopping', {'client_id': client_id}, room=client_id)
             stream_service.handle_stop_stream(data, client_id)
+        else:
+            # 流未注册（启动失败 / 尚未处理完）：直接回完成信号，前端不卡在"停止中"
+            socketio.emit('video_finished', {'client_id': client_id}, room=client_id)
 
     @socketio.on('keepalive')
     def keepalive(data):

@@ -18,6 +18,7 @@ export function getSocket(){
     if (d && d.client_id) MY_SID = d.client_id;
     if (d && d.code_info) { lastVersion = d.code_info; fire('version', d.code_info); }
   });
+  socket.on('stream_started', (d) => { if (d && d.client_id) MY_SID = d.client_id; });
   socket.on('new_frame', (d) => fire('frame', d));
   socket.on('stream_prepared', () => fire('state', 'streaming'));
   socket.on('stream_stopping', () => fire('state', 'stopping'));

@@ -67,8 +67,10 @@ export async function mount(el){
   onFrame(onF);
 
   // ---- 状态 ----
+  let stopWatchdog = null;
   const setBtns = (running) => { startBtn.disabled = running; stopBtn.disabled = !running; };
   const onS = (k, extra) => {
+    if (k === 'stopping' || k === 'stopped' || k === 'error') clearTimeout(stopWatchdog);
     if (k === 'streaming'){ stateEl.innerHTML = '<span class="pulse"></span>巡检中'; setBtns(true); }
     else if (k === 'stopped'){ stateEl.innerHTML = '已停止'; setBtns(false); fpsEl.textContent = 'FPS —'; }
     else if (k === 'stopping'){ stateEl.innerHTML = '停止中…'; }
@@ -90,16 +92,25 @@ export async function mount(el){
     if (!url){ toast('请输入 RTSP / 视频地址', 'bad'); return; }
     stateEl.innerHTML = '启动中…'; setBtns(true);
     startTs = Date.now();
-    curSess = mySessionId() || null;   // 本次巡检会话目录名 = 本连接 sid，直接锁定；拿不到 sid 才走 baseline 兜底
-    if (!curSess){
-      const s0 = latestSess();
-      baseline = { ids: new Set(SESSIONS.map(x => x.id)), latestId: s0 ? s0.id : '', count: s0 ? s0.event_count : 0 };
-    }
+    curSess = null;   // 首轮轮询时再锁定（sid 由 connection_status / stream_started 异步送达，避免竞态）
+    const s0 = latestSess();
+    baseline = { ids: new Set(SESSIONS.map(x => x.id)), latestId: s0 ? s0.id : '', count: s0 ? s0.event_count : 0 };
     started = true; seen.clear();
     feedEl.innerHTML = '<div class="note">等待本次巡检生成事件…</div>'; countEl.textContent = '0 事件';
     startStream({ jobId: 'RES2', rtsp_url: url });
   };
-  stopBtn.onclick = () => { stateEl.innerHTML = '停止中…'; stopStream(); };
+  stopBtn.onclick = () => {
+    stateEl.innerHTML = '停止中…';
+    startBtn.disabled = true; stopBtn.disabled = true;
+    clearTimeout(stopWatchdog);
+    // 看门狗：服务端无应答（流未注册等）→ 4s 后复位为"已停止"，按钮恢复可用
+    stopWatchdog = setTimeout(() => {
+      stateEl.innerHTML = '已停止';
+      startBtn.disabled = false; stopBtn.disabled = true;
+      fpsEl.textContent = 'FPS —';
+    }, 4000);
+    stopStream();
+  };
 
   // ---- 渲染 feed ----
   function renderFeed(s, evs, fresh){
@@ -137,17 +148,22 @@ export async function mount(el){
       if (!sessions.length){ if (!curSess) feedEl.innerHTML = empty('暂无会话'); countEl.textContent = '0'; return; }
       let s;
       if (started){
-        // 开始后只认"本次巡检"：sid 已知就锁定它；未知则用 baseline 找新会话
-        if (curSess) s = sessions.find(x => x.id === curSess) || null;
-        else {
-          s = sessions.find(x => !baseline.ids.has(x.id)) || null;
-          if (!s){
-            const s0 = latestSess();
-            s = (s0 && s0.id === baseline.latestId && s0.event_count > baseline.count) ? s0 : null;
+        // 开始后只认"本次巡检"：sid 已知就锁定它（目录名=sid）；sid 还没有才用 baseline 找新会话
+        if (!curSess){
+          const sid = mySessionId();
+          if (sid) curSess = sid;
+          else {
+            s = sessions.find(x => !baseline.ids.has(x.id)) || null;
+            if (!s){
+              const s0 = latestSess();
+              s = (s0 && s0.id === baseline.latestId && s0.event_count > baseline.count) ? s0 : null;
+            }
+            if (s) curSess = s.id;
           }
-          if (s) curSess = s.id;
         }
-        if (!s){ feedEl.innerHTML = '<div class="note">等待本次巡检生成事件…</div>'; countEl.textContent = '0 事件'; return; }
+        if (curSess) s = sessions.find(x => x.id === curSess) || null;
+        const shortId = curSess ? curSess.slice(0, 8) + '…' : '获取中';
+        if (!s){ feedEl.innerHTML = `<div class="note">等待本次巡检生成事件…（锁定会话 ${esc(shortId)}）</div>`; countEl.textContent = '0 事件'; return; }
       } else {
         s = latestSess();   // 未开始：最近一次巡检结果
       }
