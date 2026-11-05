@@ -47,3 +47,6 @@ vp_main*_[0-9]*.py
 # Local template overrides with real endpoints
 templates/index*.local.html
 vp_data.db
+
+# 工作临时产物（脚本/自测），不进仓库
+temp/

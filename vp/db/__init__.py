@@ -7,9 +7,9 @@ vp.db - 数据库模块
 """
 
 from vp.db.database import Base, engine, init_db, SessionLocal
-from vp.db.models import Config, Event, User, VideoRun
+from vp.db.models import Config, Event, QAHistory, User, VideoRun
 
 __all__ = [
     'Base', 'engine', 'SessionLocal', 'init_db',
-    'Event', 'VideoRun', 'Config', 'User',
+    'Event', 'VideoRun', 'Config', 'User', 'QAHistory',
 ]

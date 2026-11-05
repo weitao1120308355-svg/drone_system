@@ -165,6 +165,30 @@ def register(app, socketio):
 
     # ==================== Socket.IO 事件 ====================
 
+    @app.route('/qa')
+    def qa_page():
+        return render_template('qa.html')
+
+    @app.route('/api/qa', methods=['POST'])
+    def api_qa():
+        data = request.get_json(silent=True) or {}
+        question = (data.get('question') or '').strip()
+        if not question:
+            return jsonify({'error': '请输入问题'}), 400
+
+        from vp.qa import handle_question
+        try:
+            return jsonify(handle_question(question))
+        except Exception as ex:
+            logger.error("api_qa 失败: %s", ex)
+            return jsonify({'error': str(ex)}), 500
+
+    @app.route('/api/qa/history')
+    def api_qa_history():
+        from vp.qa import history as qa_history
+        limit = request.args.get('limit', 50, type=int)
+        return jsonify({'history': qa_history(limit=limit)})
+
     @socketio.on('connect')
     def handle_connect():
         client_id = request.sid

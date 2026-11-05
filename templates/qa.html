@@ -1,0 +1,154 @@
+﻿<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>数据问答</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f5f5f5; padding: 20px; }
+        .top-bar {
+            background: white; padding: 8px 16px; border-radius: 8px;
+            margin-bottom: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .top-bar .top-title { font-size: 16px; font-weight: 600; color: #333; }
+        .top-bar a { color: #4285f4; text-decoration: none; font-weight: 500; font-size: 15px; margin-left: 24px; }
+        .top-bar a:hover { text-decoration: underline; }
+        .container { max-width: 900px; margin: 0 auto; }
+        h1 { color: #333; margin-bottom: 10px; }
+        .hint { color: #666; font-size: 14px; margin-bottom: 16px; }
+        .input-row { display: flex; gap: 10px; margin-bottom: 20px; }
+        .input-row input {
+            flex: 1; padding: 12px 14px; border: 1px solid #d0d0d0;
+            border-radius: 8px; font-size: 15px; outline: none;
+        }
+        .input-row input:focus { border-color: #4285f4; }
+        .input-row button {
+            padding: 12px 28px; background: #4285f4; color: white;
+            border: none; border-radius: 8px; font-size: 15px; cursor: pointer;
+        }
+        .input-row button:disabled { background: #9db8ec; cursor: default; }
+        .card {
+            background: white; border-radius: 8px; padding: 16px 20px;
+            margin-bottom: 14px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .card-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+        .card-q { color: #333; font-weight: 600; font-size: 15px; }
+        .card-time { color: #999; font-size: 13px; white-space: nowrap; }
+        .answer { color: #444; line-height: 1.7; white-space: pre-wrap; font-size: 14px; margin-bottom: 6px; }
+        details { margin-top: 6px; }
+        summary { cursor: pointer; color: #4285f4; font-size: 13px; }
+        pre {
+            background: #f7f8fa; padding: 10px; border-radius: 6px;
+            font-size: 13px; overflow-x: auto; white-space: pre-wrap; margin-top: 6px;
+        }
+        table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 6px; }
+        th, td { border: 1px solid #e0e0e0; padding: 6px 9px; text-align: left; }
+        th { background: #f0f3f8; }
+        .empty { color: #999; padding: 24px 0; text-align: center; }
+        .error { background: #ffebee; color: #c62828; padding: 15px; border-radius: 8px; margin-bottom: 16px; }
+        .meta { color: #888; font-size: 12px; margin-bottom: 6px; }
+    </style>
+</head>
+<body>
+    <div class="top-bar">
+        <span class="top-title">数据问答</span>
+        <div>
+            <a href="/">视频流监控</a>
+            <a href="/snapshots">事件快照</a>
+        </div>
+    </div>
+    <div class="container">
+        <p class="hint">用自然语言描述要查的内容，例如："10月25日以后各类别事件有多少？" "每天的事件数是多少？" "car 类别有多少误检？"</p>
+        <div class="input-row">
+            <input id="question" type="text" placeholder="例如：10月25日以后各类别事件有多少？"
+                   onkeydown="if(event.key==='Enter')ask()">
+            <button id="askBtn" onclick="ask()">提问</button>
+        </div>
+        <div id="error" class="error" style="display:none"></div>
+        <div id="history"></div>
+    </div>
+    <script>
+        const historyBox = document.getElementById('history');
+
+        function esc(s) {
+            return String(s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+        }
+
+        function renderTable(rows) {
+            if (!rows || !rows.length) return '<div class="empty">无数据</div>';
+            const cols = Object.keys(rows[0]);
+            let html = '<table><tr>' + cols.map(c => `<th>${esc(c)}</th>`).join('') + '</tr>';
+            for (const r of rows) {
+                html += '<tr>' + cols.map(c => `<td>${r[c] === null || r[c] === undefined ? '' : esc(r[c])}</td>`).join('') + '</tr>';
+            }
+            return html + '</table>';
+        }
+
+        function renderCard(item, withRows) {
+            const modeText = item.mode === 'aggregate' ? '分组统计' : '事件明细';
+            const card = document.createElement('div');
+            card.className = 'card';
+            let html = `
+                <div class="card-head">
+                    <span class="card-q">${esc(item.question)}</span>
+                    <span class="card-time">${esc(item.time || '')}</span>
+                </div>
+                <div class="meta">${modeText}，共 ${item.total} 条</div>
+                <div class="answer">${esc(item.answer || '')}</div>
+                <details><summary>查询条件</summary><pre>${esc(JSON.stringify(item.filters, null, 2))}</pre></details>`;
+            if (withRows) {
+                html += `<details><summary>数据（展示 ${item.rows.length} 条）</summary>${renderTable(item.rows)}</details>`;
+            }
+            card.innerHTML = html;
+            return card;
+        }
+
+        async function loadHistory() {
+            try {
+                const resp = await fetch('/api/qa/history?limit=50');
+                const data = await resp.json();
+                historyBox.innerHTML = '';
+                const items = data.history || [];
+                if (!items.length) {
+                    historyBox.innerHTML = '<div class="empty">还没有问答记录</div>';
+                    return;
+                }
+                for (const item of items) historyBox.appendChild(renderCard(item, false));
+            } catch (e) {
+                console.error('loadHistory failed', e);
+            }
+        }
+
+        async function ask() {
+            const q = document.getElementById('question').value.trim();
+            if (!q) return;
+            const btn = document.getElementById('askBtn');
+            const errBox = document.getElementById('error');
+            btn.disabled = true;
+            btn.textContent = '查询中…';
+            errBox.style.display = 'none';
+            try {
+                const resp = await fetch('/api/qa', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({question: q})
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+                data.time = new Date().toLocaleString('zh-CN', {hour12: false});
+                historyBox.insertAdjacentElement('afterbegin', renderCard(data, true));
+                document.getElementById('question').value = '';
+            } catch (e) {
+                errBox.textContent = e.message;
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '提问';
+            }
+        }
+
+        loadHistory();
+    </script>
+</body>
+</html>

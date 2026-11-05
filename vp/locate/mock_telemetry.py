@@ -48,8 +48,8 @@ class MockDroneTelemetry:
     # ---------- 核心：某时刻的 drone_info ----------
     def drone_info_at(self, t: float) -> dict:
         """t 秒时的 drone_info。t=0 时飞机在 dock 正上方。"""
-        dist = self.speed * max(0.0, float(t))
-        h = math.radians(self.heading)
+        dist = self.speed * max(0.0, float(t))   #计算总偏移距离
+        h = math.radians(self.heading)  #航向  
         # ENU 偏移（米）→ 经纬度（小区域线性近似，与 geodetic.py 同精度量级）
         d_east = dist * math.sin(h)
         d_north = dist * math.cos(h)

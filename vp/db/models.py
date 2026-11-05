@@ -86,3 +86,16 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(256))
     role: Mapped[str] = mapped_column(String(32), default='user')
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class QAHistory(Base):
+    """问答历史（每个问题一条：筛选条件、数据概况、回答），供 /qa 页面回看"""
+    __tablename__ = 'qa_history'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
+    question: Mapped[str] = mapped_column(Text)
+    filters: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    mode: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    total: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
