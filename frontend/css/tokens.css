@@ -1,0 +1,16 @@
+﻿/* ============ 设计变量（深色控制台风） ============ */
+:root{
+  --bg:#0b0f14; --bg-2:#0e141b;
+  --panel:#141b23; --panel-2:#1a232e; --panel-hi:#202c3a;
+  --border:#233040; --border-2:#31435a;
+  --text:#e6edf3; --text-dim:#9fb0c0; --text-mut:#647688;
+  --accent:#2dd4bf; --accent-2:#22b8a6; --accent-soft:rgba(45,212,191,.14);
+  --good:#34d399; --warn:#f5a623; --bad:#f0574d; --info:#4c9fff;
+  --sev-high:#f0574d; --sev-mid:#f5a623; --sev-low:#4c9fff;
+  --r:12px; --r-sm:8px; --r-xs:6px;
+  --shadow:0 10px 34px rgba(0,0,0,.4);
+  --topbar-h:56px; --statusbar-h:32px;
+  --font-ui:system-ui,-apple-system,"Segoe UI",Roboto,"Microsoft YaHei","PingFang SC",sans-serif;
+  --font-mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+}
+@font-face{}

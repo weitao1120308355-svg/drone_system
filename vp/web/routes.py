@@ -4,7 +4,7 @@ Flask 路由和 Socket.IO 事件处理
 
 import os
 
-from flask import request, send_from_directory, jsonify
+from flask import request, send_from_directory, jsonify, redirect
 
 from vp.llm import simple_markdown
 from vp.logging_config import setup_logger
@@ -40,7 +40,8 @@ def register(app, socketio):
 
     @app.route('/snapshots')
     def snapshots_page():
-        return send_from_directory(_app.static_folder, 'snapshots.html')
+        # 旧独立快照页已并入工作台「事件」视图
+        return redirect('/#/events')
 
     @app.route('/api/snapshots')
     def api_get_snapshots():
@@ -167,7 +168,8 @@ def register(app, socketio):
 
     @app.route('/qa')
     def qa_page():
-        return send_from_directory(_app.static_folder, 'qa.html')
+        # 旧独立问答页已并入工作台「智能问答」视图
+        return redirect('/#/qa')
 
     @app.route('/api/qa', methods=['POST'])
     def api_qa():

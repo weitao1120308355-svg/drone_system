@@ -1,0 +1,57 @@
+﻿// ============ ⑤ 智能问答 QA ============
+import { api } from '../api.js';
+import { esc, toast, spinner, empty } from '../ui.js';
+
+export const skeleton = `
+<div class="view-head"><div><div class="view-title">智能问答</div><div class="view-desc">用自然语言查询历史数据（LLM 翻译条件 → 固定 SQL → LLM 写回答）</div></div></div>
+<div class="card qa-input">
+  <div class="hint">例如："10月25日以后各类别事件有多少？" "car 类别有多少误检？" "最近3天每天的事件数？"</div>
+  <div class="qa-row">
+    <input class="input" id="qa-q" placeholder="输入问题…" onkeydown="if(event.key==='Enter')document.getElementById('qa-btn').click()">
+    <button class="btn primary" id="qa-btn">提问</button>
+  </div>
+  <div class="note" id="qa-err" style="display:none"></div>
+</div>
+<div class="qa-list" id="qa-list"><div class="spin"></div></div>`;
+
+function card(item, withRows){
+  const mode = item.mode === 'aggregate' ? '分组统计' : '事件明细';
+  let html = `
+    <div class="qc-head"><span class="qc-q">${esc(item.question)}</span><span class="qc-time">${esc(item.time || '')}</span></div>
+    <div class="qc-meta"><span>${mode}</span><span>·</span><span>共 ${item.total ?? '—'} 条</span></div>
+    <div class="qc-a">${esc(item.answer || '（无回答文本）')}</div>`;
+  if (withRows){
+    html += `<details><summary>查询条件</summary><pre>${esc(JSON.stringify(item.filters||{}, null, 2))}</pre></details>`;
+    if (item.rows && item.rows.length){
+      const cols = Object.keys(item.rows[0]);
+      html += `<details><summary>数据（${item.rows.length} 条）</summary><div class="mini-tbl"><table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>` +
+        item.rows.map(r=>`<tr>${cols.map(c=>`<td>${r[c]==null?'':esc(r[c])}</td>`).join('')}</tr>`).join('') + `</tbody></table></div></details>`;
+    }
+  }
+  const div = document.createElement('div'); div.className = 'qa-card'; div.innerHTML = html; return div;
+}
+
+export async function mount(el){
+  const list = el.querySelector('#qa-list');
+  const err = el.querySelector('#qa-err');
+  try {
+    const items = await api.qaHistory(50);
+    if (!items.length){ list.innerHTML = empty('还没有问答记录，问一个问题试试'); }
+    else items.forEach(it => list.appendChild(card(it, false)));
+  } catch (e) { list.innerHTML = `<div class="err-box">历史加载失败：${esc(e.message)}</div>`; }
+
+  el.querySelector('#qa-btn').onclick = async () => {
+    const q = el.querySelector('#qa-q').value.trim();
+    if (!q) return;
+    const btn = el.querySelector('#qa-btn');
+    btn.disabled = true; btn.textContent = '查询中…'; err.style.display = 'none';
+    try {
+      const data = await api.ask(q);
+      data.time = new Date().toLocaleString('zh-CN', { hour12: false });
+      list.insertAdjacentElement('afterbegin', card(data, true));
+      el.querySelector('#qa-q').value = '';
+    } catch (e) {
+      err.textContent = e.message || '提问失败'; err.style.display = 'block';
+    } finally { btn.disabled = false; btn.textContent = '提问'; }
+  };
+}
