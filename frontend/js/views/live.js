@@ -1,5 +1,5 @@
 ﻿// ============ ② 实时巡检 Live ============
-import { startStream, stopStream, onFrame, offFrame, onState, offState, mySessionId } from '../socket.js';
+import { startStream, stopStream, onFrame, offFrame, onState, offState, onStarted, offStarted, onEvent, offEvent, getSocket } from '../socket.js';
 import { api } from '../api.js';
 import { catBadge, esc, toast, empty } from '../ui.js';
 import { eventBadges, openEventDetail, openBasicEventDetail, findEventByFolder } from '../event.js';
@@ -78,13 +78,19 @@ export async function mount(el){
   };
   onState(onS);
 
+  // ---- 后端推送：确定本次会话 / 新事件落库 → 立即刷新（不等 2s 轮询）----
+  const onSt = (cid) => { if (cid) serverSessId = cid; if (started) nudge(); };
+  const onEv = (d) => { if (started) nudge(); };
+  onStarted(onSt); onEvent(onEv);
+
   // ---- 事件 feed 状态：开始前=最近一次巡检；开始后=本次巡检 ----
-  let seen = new Set(), timer = null, EVENTS = [], SESSIONS = [];
-  let baseline = null;   // sid 未知时的兜底：点「开始巡检」瞬间的快照
+  // 本次会话 = 本连接的会话目录名（后端 stream_started 下发，兜底 socket.id），按 id 精确匹配
+  let seen = new Set(), timer = null, inFlight = false, EVENTS = [], SESSIONS = [];
+  let serverSessId = null;   // 后端 stream_started 下发的本次会话 id（==会话目录名）
+  function mySessId(){ if (serverSessId) return serverSessId; const s = getSocket(); return (s && s.id) || null; }
   let started = false;   // 是否已点开始
-  let startTs = 0;       // 点开始的时刻（复用同一会话目录时，只展示此刻之后的事件）
-  let curSess = null;    // 当前展示的会话
-  function latestSess(){ return SESSIONS[0] || null; }  // 后端按目录修改时间倒序，[0]=最近一次
+  let startTs = 0;       // 点开始的时刻（同标签页复用同一会话目录时，只展示此刻之后产生的事件）
+  function latestSess(){ return SESSIONS[0] || null; }  // 后端按目录 mtime 倒序，[0]=最近一次
 
   // ---- 控制 ----
   startBtn.onclick = () => {
@@ -92,11 +98,9 @@ export async function mount(el){
     if (!url){ toast('请输入 RTSP / 视频地址', 'bad'); return; }
     stateEl.innerHTML = '启动中…'; setBtns(true);
     startTs = Date.now();
-    curSess = null;   // 首轮轮询时再锁定（sid 由 connection_status / stream_started 异步送达，避免竞态）
-    const s0 = latestSess();
-    baseline = { ids: new Set(SESSIONS.map(x => x.id)), latestId: s0 ? s0.id : '', count: s0 ? s0.event_count : 0 };
-    started = true; seen.clear();
+    serverSessId = null; started = true; seen.clear();
     feedEl.innerHTML = '<div class="note">等待本次巡检生成事件…</div>'; countEl.textContent = '0 事件';
+    nudge();   // 点击即触发一轮刷新（同时等后端 stream_started 确认会话）
     startStream({ jobId: 'RES2', rtsp_url: url });
   };
   stopBtn.onclick = () => {
@@ -142,30 +146,20 @@ export async function mount(el){
 
   // ---- 轮询：会话列表 + 事件库 ----
   async function poll(){
+    if (inFlight) return; inFlight = true;
     try {
       const [sessions, events] = await Promise.all([api.getSessions(), api.getEvents()]);
       SESSIONS = sessions; EVENTS = events;
-      if (!sessions.length){ if (!curSess) feedEl.innerHTML = empty('暂无会话'); countEl.textContent = '0'; return; }
+      const s0 = latestSess();
       let s;
       if (started){
-        // 开始后只认"本次巡检"：sid 已知就锁定它（目录名=sid）；sid 还没有才用 baseline 找新会话
-        if (!curSess){
-          const sid = mySessionId();
-          if (sid) curSess = sid;
-          else {
-            s = sessions.find(x => !baseline.ids.has(x.id)) || null;
-            if (!s){
-              const s0 = latestSess();
-              s = (s0 && s0.id === baseline.latestId && s0.event_count > baseline.count) ? s0 : null;
-            }
-            if (s) curSess = s.id;
-          }
-        }
-        if (curSess) s = sessions.find(x => x.id === curSess) || null;
-        const shortId = curSess ? curSess.slice(0, 8) + '…' : '获取中';
-        if (!s){ feedEl.innerHTML = `<div class="note">等待本次巡检生成事件…（锁定会话 ${esc(shortId)}）</div>`; countEl.textContent = '0 事件'; return; }
+        // 本次巡检 = 本连接对应的会话目录（exact id 匹配，id 来自 stream_started 或 socket.id）
+        const sid = mySessId();
+        s = (sid && SESSIONS.find(x => x.id === sid)) || null;
+        if (!s){ feedEl.innerHTML = '<div class="note">等待本次巡检生成事件…</div>'; countEl.textContent = '0 事件'; return; }
       } else {
-        s = latestSess();   // 未开始：最近一次巡检结果
+        if (!s0){ feedEl.innerHTML = empty('暂无会话'); countEl.textContent = '0'; return; }
+        s = s0;   // 未开始：最近一次巡检结果
       }
       let evs = (s.events || []).slice();
       // 目录层没有时间戳，按库里事件的 timestamp 倒序（库无记录的自然排后面）
@@ -187,9 +181,12 @@ export async function mount(el){
       evs.forEach(e => seen.add(e.id + '/' + e.folder));
       renderFeed(s, evs, fresh);
     } catch (e) { /* 轮询失败静默，下次重试 */ }
+    inFlight = false;
+    if (timer) clearTimeout(timer);
     timer = setTimeout(poll, 2000);
   }
+  function nudge(){ if (timer) clearTimeout(timer); timer = setTimeout(poll, 60); }
   poll();
 
-  return () => { offFrame(onF); offState(onS); clearTimeout(timer); };
+  return () => { offFrame(onF); offState(onS); offStarted(onSt); offEvent(onEv); clearTimeout(timer); };
 }

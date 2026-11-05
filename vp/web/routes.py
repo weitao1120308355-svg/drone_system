@@ -32,6 +32,12 @@ def register(app, socketio):
     def home():
         return send_from_directory(_app.static_folder, 'index.html')
 
+    @app.after_request
+    def _no_cache(resp):
+        # 本地工具：前端静态资源禁用缓存，避免浏览器跑旧 JS 造成行为对不上
+        resp.headers.setdefault('Cache-Control', 'no-store')
+        return resp
+
     @app.route('/snapshots/<path:path>')
     def serve_snapshots(path):
         # snapshots 在项目根目录，用 cwd() 获取绝对路径
@@ -82,6 +88,7 @@ def register(app, socketio):
                 'id': session_id,
                 'event_count': len(events),
                 'has_conclusion': has_conclusion,
+                'mtime': os.path.getmtime(session_path),
                 'events': events,
             })
 

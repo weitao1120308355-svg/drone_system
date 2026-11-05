@@ -393,6 +393,20 @@ class SnapshotReasoner:
             attrs['box_h'] = item_info['p_h']
         return attrs
 
+    def _emit_event_created(self, category, folder):
+        """事件落库后推送给对应客户端（room=client_id），前端 feed 立即刷新。"""
+        try:
+            from vp.streaming import stream_service
+            sio = getattr(stream_service, '_socketio', None)
+            if sio is not None:
+                sio.emit('event_created', {
+                    'client_id': self.client_id,
+                    'category': category,
+                    'folder': folder,
+                }, room=self.client_id)
+        except Exception as ex:
+            logger.debug("[emit] event_created 推送失败: %s", ex)
+
     def _record_event_to_db(self, event_key: str, state: dict):
         """事件完成时写入 Event 表。
         只填此刻能确定的字段;is_real/severity/suggestion/analyze_result
@@ -437,6 +451,7 @@ class SnapshotReasoner:
             db.commit()
             logger.info("[DB] 事件已入库 id=%s cat=%s session=%s attrs=%s",
                         e.id, category, self.client_id, e.attributes)
+            self._emit_event_created(category, event_name)
             # 经纬度链路的成功信号：从这行直接判断 geo 链路通没通
             if e.lat is not None and e.lon is not None:
                 logger.info("[DB] geo id=%s lat=%.6f lon=%.6f alt_m=%s h_acc=%s m v_acc=%s m",
