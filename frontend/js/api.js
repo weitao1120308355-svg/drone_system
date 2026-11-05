@@ -21,6 +21,8 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question })
   }),
   qaHistory: (limit = 50) => _req('/api/qa/history?limit=' + limit).then(d => d.history),
+  // 清空问答会话记录（前端 /clear 命令）
+  clearQaHistory: () => _req('/api/qa/history', { method: 'DELETE' }),
 };
 
 // 图片 URL 规整：库里是 snapshots\会话\itemsID_..-类别\1.jpg（反斜杠、无前导斜杠）

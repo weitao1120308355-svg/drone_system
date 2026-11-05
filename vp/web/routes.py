@@ -67,7 +67,8 @@ def register(app, socketio):
                     event_id = parts[0] if parts else item_name
                     timestamp = '-'.join(parts[1:]) if len(parts) > 1 else ''
 
-                    has_analyze = os.path.exists(os.path.join(item_path, 'analyze_results.md'))
+                    md_path = os.path.join(item_path, 'analyze_results.md')
+                    has_analyze = os.path.exists(md_path) and os.path.getsize(md_path) > 0
 
                     events.append({
                         'id': event_id,
@@ -84,7 +85,9 @@ def register(app, socketio):
                 'events': events,
             })
 
-        sessions.sort(key=lambda x: x['id'], reverse=True)
+        # 会话目录名是随机 socket client ID，字符串排序≠时间序；按目录修改时间取最新
+        mtime = {x['id']: os.path.getmtime(os.path.join(snapshots_dir, x['id'])) for x in sessions}
+        sessions.sort(key=lambda x: mtime[x['id']], reverse=True)
         return jsonify({'sessions': sessions})
 
     @app.route('/api/snapshots/<session_id>')
@@ -190,6 +193,13 @@ def register(app, socketio):
         from vp.qa import history as qa_history
         limit = request.args.get('limit', 50, type=int)
         return jsonify({'history': qa_history(limit=limit)})
+
+    @app.route('/api/qa/history', methods=['DELETE'])
+    def api_qa_clear():
+        # 清空会话记录（前端 /clear 命令）
+        from vp.qa import clear_history
+        n = clear_history()
+        return jsonify({'cleared': n})
 
     @socketio.on('connect')
     def handle_connect():

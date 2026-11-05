@@ -295,6 +295,21 @@ def history(limit: int = 50) -> list:
         db.close()
 
 
+def clear_history() -> int:
+    """清空全部问答历史，返回删除条数。"""
+    db = SessionLocal()
+    try:
+        n = db.query(QAHistory).delete()
+        db.commit()
+        return n
+    except Exception as ex:
+        db.rollback()
+        logger.error("清空问答历史失败: %s", ex)
+        raise
+    finally:
+        db.close()
+
+
 def _history_to_dict(h: QAHistory) -> dict:
     return {
         'id': h.id,

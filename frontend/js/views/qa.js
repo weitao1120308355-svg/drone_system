@@ -1,18 +1,18 @@
-﻿// ============ ⑤ 智能问答 QA ============
+// ============ ⑤ 智能问答 QA ============
 import { api } from '../api.js';
-import { esc, toast, spinner, empty } from '../ui.js';
+import { esc, toast, empty } from '../ui.js';
 
 export const skeleton = `
 <div class="view-head"><div><div class="view-title">智能问答</div><div class="view-desc">用自然语言查询历史数据（LLM 翻译条件 → 固定 SQL → LLM 写回答）</div></div></div>
 <div class="card qa-input">
-  <div class="hint">例如："10月25日以后各类别事件有多少？" "car 类别有多少误检？" "最近3天每天的事件数？"</div>
+  <div class="hint">例如：“10月25日以后各类别事件有多少？” “car 类别有多少误检？” 输入 <code>/clear</code> 清空会话记录</div>
   <div class="qa-row">
-    <input class="input" id="qa-q" placeholder="输入问题…" onkeydown="if(event.key==='Enter')document.getElementById('qa-btn').click()">
+    <input class="input" id="qa-q" placeholder="输入问题…（/clear 清空会话记录）" onkeydown="if(event.key==='Enter')document.getElementById('qa-btn').click()">
     <button class="btn primary" id="qa-btn">提问</button>
   </div>
   <div class="note" id="qa-err" style="display:none"></div>
 </div>
-<div class="qa-list" id="qa-list"><div class="spin"></div></div>`;
+<div class="qa-list" id="qa-list"><div class="note">加载中…</div></div>`;
 
 function card(item, withRows){
   const mode = item.mode === 'aggregate' ? '分组统计' : '事件明细';
@@ -36,20 +36,35 @@ export async function mount(el){
   const err = el.querySelector('#qa-err');
   try {
     const items = await api.qaHistory(50);
-    if (!items.length){ list.innerHTML = empty('还没有问答记录，问一个问题试试'); }
+    list.innerHTML = '';
+    if (!items.length) list.innerHTML = empty('还没有问答记录，问一个问题试试');
     else items.forEach(it => list.appendChild(card(it, false)));
   } catch (e) { list.innerHTML = `<div class="err-box">历史加载失败：${esc(e.message)}</div>`; }
 
-  el.querySelector('#qa-btn').onclick = async () => {
-    const q = el.querySelector('#qa-q').value.trim();
+  const btn = el.querySelector('#qa-btn');
+  const input = el.querySelector('#qa-q');
+  btn.onclick = async () => {
+    const q = input.value.trim();
     if (!q) return;
-    const btn = el.querySelector('#qa-btn');
+
+    // /clear：清空会话记录（后端 qa_history 表 + 本地列表）
+    if (/^\/clear$/i.test(q)){
+      btn.disabled = true; btn.textContent = '清空中…'; err.style.display = 'none';
+      try {
+        const d = await api.clearQaHistory();
+        list.innerHTML = empty(`已清空 ${d.cleared} 条问答记录`);
+        toast('会话记录已清空');
+      } catch (e) { err.textContent = e.message || '清空失败'; err.style.display = 'block'; }
+      finally { btn.disabled = false; btn.textContent = '提问'; input.value = ''; }
+      return;
+    }
+
     btn.disabled = true; btn.textContent = '查询中…'; err.style.display = 'none';
     try {
       const data = await api.ask(q);
       data.time = new Date().toLocaleString('zh-CN', { hour12: false });
       list.insertAdjacentElement('afterbegin', card(data, true));
-      el.querySelector('#qa-q').value = '';
+      input.value = '';
     } catch (e) {
       err.textContent = e.message || '提问失败'; err.style.display = 'block';
     } finally { btn.disabled = false; btn.textContent = '提问'; }
