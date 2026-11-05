@@ -20,10 +20,12 @@ def create_app():
     # 基于 cwd（运行目录）确定项目根目录，最可靠
     root_dir = os.getcwd()
 
+    # 前端是纯静态站（frontend/），直接挂在站点根路径：
+    #   /index.html /snapshots.html /qa.html /css/* /js/* /lib/*
     app = Flask(
         __name__,
-        template_folder=os.path.join(root_dir, 'templates'),
-        static_folder=os.path.join(root_dir, 'static'),
+        static_folder=os.path.join(root_dir, 'frontend'),
+        static_url_path='',
     )
     # 显式设置 root_path，确保 send_from_directory 等基于 root_path 正确解析
     app.root_path = root_dir

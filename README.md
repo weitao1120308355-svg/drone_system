@@ -205,6 +205,7 @@ http://127.0.0.1:5000
    - `img_for_analyze/`：待分析图片
 5. 快照页面：
    - `/snapshots`
+   - `/qa`（历史数据问答）
 
 如果页面没有填写地址，后端会使用 `VP_DEFAULT_VIDEO`。
 

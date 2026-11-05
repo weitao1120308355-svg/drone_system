@@ -1,8 +1,8 @@
 # 接口文档（REST API + Socket.IO 事件协议）
 
-> 项目：Two_circle_vibecoding_spilt（无人机视频流视觉处理服务）
-> 更新日期：2026-10-19
-> 对应代码：`vp/web/routes.py`（路由）、`vp/web/app_factory.py`（应用工厂）、`vp/streaming/service.py`（流调度）、`vp/io/async_stream_encoder.py`（推流/事件帧）、`templates/index5.html`（前端消费方）
+> 项目：Two_circle_decoupled（无人机视频流视觉处理服务）
+> 更新日期：2026-11-05
+> 对应代码：`vp/web/routes.py`（路由）、`vp/web/app_factory.py`（应用工厂）、`vp/streaming/service.py`（流调度）、`vp/io/async_stream_encoder.py`（推流/事件帧）、`frontend/`（前端页面与逻辑）
 
 ## 1. 总览
 
@@ -15,7 +15,7 @@
 
 基础约定：
 
-- **Base URL**：`http://<服务器IP>:<端口>`，默认端口 `80`（环境变量 `VP_PORT` 可改，改后前端 `index5.html` 里的 `io('http://hostname:80')` 需同步修改）
+- **Base URL**：`http://<服务器IP>:<端口>`，默认端口 `80`（环境变量 `VP_PORT`）。内置前端与后端同源部署，`io()` 自动用页面地址，改端口无需动前端；前端独立部署时再显式传后端地址
 - **认证**：无（内网使用，勿直接暴露公网）
 - **跨域**：CORS 全开（`cors_allowed_origins="*"`）
 - **数据格式**：`/api/*` 返回 JSON；页面路由返回 HTML；快照路由返回文件
@@ -39,13 +39,32 @@
 | 会话（session） | 一次巡检任务 | `snapshots/<session_id>/` |
 | 事件（event） | 巡检中一次目标触发 | `snapshots/<session_id>/itemsID_<ID>-<时间戳>-<类别>/` |
 
+### 2.3 前后端分离
+
+前端是纯静态站，全部在 `frontend/`，后端不渲染页面；两者只通过本文档的 REST + Socket.IO 接口通信。
+
+```
+frontend/
+├── index.html        主监控页（视频流 + 快照列表），本页样式内联
+├── snapshots.html    事件快照页（模态框版），本页样式内联
+├── qa.html           数据问答页，本页样式内联
+├── js/
+│   ├── index.js      主页逻辑：Socket.IO 连接、帧渲染、开始/停止流、快照列表
+│   ├── snapshots.js  快照页逻辑：会话列表、详情模态框、自适应轮询
+│   └── qa.js         问答页逻辑：提问、历史
+└── lib/
+    └── socket.io.min.js   Socket.IO 客户端（前端自带，不依赖后端版本）
+```
+
+后端把 `frontend/` 挂在站点根路径（`static_url_path=''`）：`/` → `index.html`、`/snapshots` → `snapshots.html`、`/qa` → `qa.html`；`/js/*`、`/lib/*` 直接取文件。
+
 ## 3. REST 接口
 
 ### 3.1 打开主监控页
 
 - **方法/路径**：`GET /`
 - **作用**：返回主监控页面（左侧实时视频区 + 右侧事件快照区）。
-- **响应**：`200`，`Content-Type: text/html`，内容为 `templates/index5.html`。
+- **响应**：`200`，`Content-Type: text/html`，内容为 `frontend/index.html`。
 - **示例**：浏览器直接访问 `http://192.168.1.220/`。
 - **代码**：`routes.py` → `home()`。
 
@@ -53,7 +72,7 @@
 
 - **方法/路径**：`GET /snapshots`
 - **作用**：返回专门的历史快照浏览页。
-- **响应**：`200`，HTML，内容为 `templates/snapshots.html`。
+- **响应**：`200`，HTML，内容为 `frontend/snapshots.html`。
 - **注意**：与 3.3 的 `GET /snapshots/{path}` 是两条不同路由——`/snapshots` 精确匹配返回页面，后面**带路径**才返回文件。
 - **代码**：`routes.py` → `snapshots_page()`。
 
@@ -190,11 +209,44 @@ div.innerHTML = event.analyze;
 - **代码**：`routes.py` → `api_get_session(session_id)`；Markdown 转换在 `vp/llm/markdown.py` → `simple_markdown()`。
 
 
+### 3.6 数据问答页
+
+- **方法/路径**：`GET /qa`
+- **响应**：`200`，HTML，内容为 `frontend/qa.html`。
+
+### 3.7 提问（自然语言 → 条件 → SQL → 回答）
+
+- **方法/路径**：`POST /api/qa`
+- **请求**：`{"question": "car 类别有多少误检？"}`
+- **响应 200**：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `filters` | object | LLM 解析出的条件（`start`/`end`/`category`/`is_real`/`severity`/`group_by`），经白名单校验 |
+| `mode` | string | `detail`（事件明细，≤200 行）或 `aggregate`（分组统计） |
+| `total` | int | 满足条件的事件总数 |
+| `rows` | array | 明细行或分组统计行 |
+| `answer` | string | LLM 依据查到的数据写出的回答 |
+
+- **错误**：空问题 `400 {"error":"请输入问题"}`；LLM 或数据库失败 `500 {"error":"..."}`。
+- **代码**：`vp/qa.py` → `handle_question()`；固定 2 次 LLM 调用（翻译条件 + 写回答）。
+
+### 3.8 问答历史
+
+- **方法/路径**：`GET /api/qa/history?limit=50`
+- **响应 200**：`{"history": [{question, answer, filters, mode, total, rows, time}, ...]}`，新→旧。
+
+### 3.9 事件列表（数据库版）
+
+- **方法/路径**：`GET /api/events`
+- **响应 200**：`{"events": [...]}`，按时间倒序最多 200 条，字段来自 `events` 表（`id`/`timestamp`/`category`/`is_real`/`severity`/`image_path`/`analyze_result` 等）。
+- **代码**：`routes.py` → `api_get_events()`。
+
 ## 4. Socket.IO 事件协议
 
 ### 4.1 连接方式
 
-- 客户端：`io('http://<服务器IP>:<端口>')`（浏览器端，`static/js/socket.io.min.js`）
+- 内置前端：`io()` 同源连接（`frontend/lib/socket.io.min.js`）；外部客户端：`io('http://<服务器IP>:<端口>')`
 - 服务端：flask-socketio，`async_mode='threading'`，`ping_timeout=20s`，CORS 全开
 - 会话标识（room）：`client_id` = Socket.IO 会话 ID（`request.sid`），**所有业务消息都定向发到 `room=client_id`**，多路无人机互不串流
 - 心跳：客户端可周期性 `emit('keepalive')`（后端空实现，仅保活）
@@ -231,7 +283,7 @@ div.innerHTML = event.analyze;
 | `gPitch` | number | 云台俯仰角 |
 | `relativeAltitude` | number | 相对高度 |
 
-> 说明：内置前端页面 `index5.html` 只发 `start_stream` / `stop_stream`；`drone_info` 由外部机务/飞控侧客户端推送。
+> 说明：内置前端页面 `frontend/index.html` 只发 `start_stream` / `stop_stream`；`drone_info` 由外部机务/飞控侧客户端推送。
 
 ### 4.3 服务端 → 客户端
 
@@ -334,7 +386,7 @@ img_for_analyze/
 | 会话列表 | `GET /api/snapshots` | 每 2s | 页面级轮询，渲染右侧卡片 |
 | 会话详情 | `GET /api/snapshots/<id>` | 展开期间每 500ms | 通过比较 `analyze`/`conclusion` 文本**长度是否增长**感知 LLM 流式写入；连续 5 次无增长后降频至 2s |
 | 图片 | `GET /snapshots/<path>` | 按需（`<img>` 加载） | 详情接口返回相对路径，前端拼 `/snapshots/` 前缀 |
-| 控制/实时帧 | Socket.IO | 实时 | 见第 4 节 |
+| 数据问答 | `POST /api/qa` + `GET /api/qa/history` | 按需 | 见 3.7 / 3.8 |
 
 > 为什么用轮询：LLM 分析是**异步慢速**写盘的，前端无法知道完成时刻；"定时重问 + 长度比较"是最简单的变更检测方案。
 
@@ -376,10 +428,11 @@ curl -o 1.jpg http://127.0.0.1/snapshots/Jy7BA-05UG8wJNykAAAB/itemsID_10309-2026
 4. `analyze` / `conclusion` 为 **HTML 字符串**，前端 `innerHTML` 直接注入——本项目数据来源为本地 LLM 输出（可信）；若未来接入外部数据，必须先做 HTML 净化以防 XSS。
 5. `stream_error` 目前**只有前端处理逻辑，后端无发送点**（预留事件）。
 6. `SECRET_KEY` 为占位值 `'secret'`，生产环境需更换。
-7. 前端 `io('http://hostname:80')` 硬编码了端口 80，改 `VP_PORT` 时模板需同步修改（见 `templates/index5.html` 第 414 行）。
+7. 前端 Socket.IO 默认同源连接（`io()`）；前端独立部署到别的机器/域名时，需显式传后端地址。
 
 ## 8. 变更日志
 
 | 日期 | 变更 |
 | --- | --- |
 | 2026-10-19 | 初版：整理 5 个 REST GET 接口 + Socket.IO 事件协议 + 目录结构约定 |
+| 2026-11-05 | 前后端分离：`templates/` + `static/` → `frontend/`（纯静态站），页面改静态文件服务；补记问答（3.7/3.8）与事件列表（3.9）接口；Socket.IO 改同源连接 |
