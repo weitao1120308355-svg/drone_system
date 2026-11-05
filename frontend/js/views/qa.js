@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { esc, toast, empty } from '../ui.js';
 
 export const skeleton = `
-<div class="view-head"><div><div class="view-title">智能问答</div><div class="view-desc">用自然语言查询历史数据（LLM 翻译条件 → 固定 SQL → LLM 写回答）</div></div></div>
+<div class="view-head"><div><div class="view-title">智能问答</div><div class="view-desc">用自然语言查询历史数据（LLM 翻译条件 → 固定 SQL → LLM 写回答）</div></div><button class="btn sm" id="qa-clear">清空</button></div>
 <div class="card qa-input">
   <div class="hint">例如：“10月25日以后各类别事件有多少？” “car 类别有多少误检？” 输入 <code>/clear</code> 清空会话记录</div>
   <div class="qa-row">
@@ -43,21 +43,24 @@ export async function mount(el){
 
   const btn = el.querySelector('#qa-btn');
   const input = el.querySelector('#qa-q');
+
+  // 清空会话记录（后端 qa_history 表 + 本地列表）；标题旁「清空」按钮与 /clear 命令共用
+  async function doClear(confirmFirst){
+    if (confirmFirst && !confirm('确定清空全部问答记录？')) return;
+    btn.disabled = true; btn.textContent = '清空中…'; err.style.display = 'none';
+    try {
+      const d = await api.clearQaHistory();
+      list.innerHTML = empty(`已清空 ${d.cleared} 条问答记录`);
+      toast('会话记录已清空');
+    } catch (e) { err.textContent = e.message || '清空失败'; err.style.display = 'block'; }
+    finally { btn.disabled = false; btn.textContent = '提问'; input.value = ''; }
+  }
+  el.querySelector('#qa-clear').onclick = () => doClear(true);
+
   btn.onclick = async () => {
     const q = input.value.trim();
     if (!q) return;
-
-    // /clear：清空会话记录（后端 qa_history 表 + 本地列表）
-    if (/^\/clear$/i.test(q)){
-      btn.disabled = true; btn.textContent = '清空中…'; err.style.display = 'none';
-      try {
-        const d = await api.clearQaHistory();
-        list.innerHTML = empty(`已清空 ${d.cleared} 条问答记录`);
-        toast('会话记录已清空');
-      } catch (e) { err.textContent = e.message || '清空失败'; err.style.display = 'block'; }
-      finally { btn.disabled = false; btn.textContent = '提问'; input.value = ''; }
-      return;
-    }
+    if (/^\/clear$/i.test(q)){ doClear(false); return; }
 
     btn.disabled = true; btn.textContent = '查询中…'; err.style.display = 'none';
     try {
