@@ -108,7 +108,7 @@ function renderRecentList(el, allEvents, range){
     <div class="recent-item" data-id="${e.id}">
       ${e.image_path ? `<img class="ri-thumb" src="${imgUrl(e.image_path)}" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div class="ri-thumb"></div>'}
       <div class="ri-main">
-        <div class="ri-top">${eventBadges(e)}</div>
+        <div class="ri-top">${eventBadges(e, !!e.analyze_result)}</div>
         <div class="ri-time">${fmtShort(e.timestamp)} · 会话 ${esc(e.session_id)}</div>
       </div>
       <span class="ri-arrow">›</span>

@@ -1,12 +1,15 @@
 ﻿// ============ 事件：共享徽章 + 详情抽屉（总览 / 实时 / 事件 三处复用） ============
-import { imgUrl } from './api.js';
+import { imgUrl, api } from './api.js';
 import { esc, sevBadge, realBadge, catBadge, fmtTime, md, openDrawer } from './ui.js';
 
-// 列表徽章：类别 + 严重度(有才显示) + 判定状态。未判定不再出现孤立的 "—"
-export function eventBadges(e){
+// 列表徽章：类别 + 严重度(有才显示) + 状态。
+// 有分析结果(analyzed)但未结构化判定 → 显示"已分析"；无结果 → "未分析"。不再出现孤立 "—"
+export function eventBadges(e, analyzed = false){
   let h = catBadge(e.category || '未知');
   if (e.severity) h += ' ' + sevBadge(e.severity);
-  h += ' ' + realBadge(e.is_real);
+  if (e.is_real === true) h += ' ' + realBadge(true);
+  else if (e.is_real === false) h += ' ' + realBadge(false);
+  else h += ' ' + (analyzed ? '<span class="pill">已分析</span>' : '<span class="pill">未分析</span>');
   return h;
 }
 
@@ -37,9 +40,37 @@ export function openEventDetail(e){
       `<div><div class="k">${esc(k)}</div><div class="v" style="font-size:${k === '会话' || k === '位置' ? '12px' : '13px'}">${v}</div></div>`).join('')}</div>
     ${restChips ? `<div class="card-title" style="margin-top:16px"><span class="dot"></span>其他属性</div><div class="attr-chips">${restChips}</div>` : ''}
     ${e.suggestion ? `<div class="card-title" style="margin-top:16px"><span class="dot"></span>处置建议</div><div class="md"><p>${esc(e.suggestion)}</p></div>` : ''}
-    ${e.analyze_result ? `<div class="card-title" style="margin-top:16px"><span class="dot"></span>VLM 分析</div><div class="md">${md(e.analyze_result)}</div>` : `<div class="note" style="margin-top:16px">该事件尚未 VLM 分析（仅检测阶段记录）</div>`}
+    <div class="card-title" style="margin-top:16px"><span class="dot"></span>VLM 分析</div>
+    ${e.analyze_result
+      ? `<div class="md">${md(e.analyze_result)}</div>`
+      : `<div id="vlm-slot" class="note">加载中…</div>`}
   `;
   openDrawer({ title: `<span class="mono" style="font-size:13px">#${e.id}</span> 事件详情`, body });
+  if (!e.analyze_result) fillVlmSlot(e);
+}
+
+// 库里没有分析结果 → 取 analyze_results.md（文件是分析结果的真正来源）补进抽屉
+function parseSessionFolder(image_path){
+  const m = String(image_path || '').replace(/\\/g, '/').match(/^snapshots\/([^/]+)\/(.+?)\/\d+\.jpg$/);
+  return m ? { session: m[1], folder: m[2] } : null;
+}
+async function fillVlmSlot(e){
+  const t = parseSessionFolder(e.image_path);
+  if (!t || !document.getElementById('vlm-slot')) return;
+  fillVlmSlotBy(t.session, t.folder, '该事件尚未 VLM 分析（仅检测阶段记录）');
+}
+async function fillVlmSlotBy(session, folder, fallbackMsg){
+  const html = await fetchAnalysis(session, folder);
+  const slot = document.getElementById('vlm-slot');
+  if (!slot) return;
+  slot.outerHTML = html ? `<div class="md">${html}</div>` : `<div class="note">${esc(fallbackMsg || '未加载到分析内容')}</div>`;
+}
+async function fetchAnalysis(session, folder){
+  try {
+    const d = await api.getSession(session);
+    const ev = (d.events || []).find(x => x.folder === folder);
+    return (ev && ev.analyze) || null;
+  } catch { return null; }
 }
 
 // 用 /api/events 按 folder 匹配完整事件（实时 feed 的事件是目录形状，用它补全结构化字段）
@@ -58,7 +89,10 @@ export function openBasicEventDetail({ session, folder, has_analyze }){
       <div><div class="k">会话</div><div class="v" style="font-size:12px">${esc(session)}</div></div>
       <div><div class="k">VLM</div><div class="v">${has_analyze ? '已分析' : '未分析'}</div></div>
     </div>
-    <div class="note" style="margin-top:16px">该事件暂无结构化分析数据（可能刚触发，等待 VLM 判定）</div>
+    ${has_analyze
+      ? `<div class="card-title" style="margin-top:16px"><span class="dot"></span>VLM 分析</div><div id="vlm-slot" class="note">加载中…</div>`
+      : `<div class="note" style="margin-top:16px">该事件尚未 VLM 分析（可能刚触发，等待 VLM 判定）</div>`}
   `;
   openDrawer({ title: `事件 ${esc(folder || '')}`, body });
+  if (has_analyze) fillVlmSlotBy(session, folder, '未加载到分析内容');
 }
