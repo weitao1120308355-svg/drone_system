@@ -1,11 +1,12 @@
 ﻿// ============ ② 实时巡检 Live ============
 import { startStream, stopStream, onFrame, offFrame, onState, offState } from '../socket.js';
-import { api, imgUrl } from '../api.js';
-import { catBadge, fmtShort, esc, toast, empty, spinner } from '../ui.js';
+import { api } from '../api.js';
+import { catBadge, esc, toast, empty } from '../ui.js';
+import { openEventDetail, openBasicEventDetail, findEventByFolder } from '../event.js';
 
 export const skeleton = `
 <div class="view-head">
-  <div><div class="view-title">实时巡检</div><div class="view-desc">实时视频帧 + 事件流（Socket.IO）</div></div>
+  <div><div class="view-title">实时巡检</div><div class="view-desc">实时视频帧 + 事件流（点事件看详情）</div></div>
   <div class="map-stats"><span class="pill" id="lf-state"><span class="pulse"></span>待启动</span></div>
 </div>
 <div class="live">
@@ -37,7 +38,6 @@ export async function mount(el){
   const stopBtn = el.querySelector('#lf-stop');
   const feedEl = el.querySelector('#lf-feed');
   const countEl = el.querySelector('#lf-count');
-  const hudEl = el.querySelector('#lf-hud');
 
   // ---- 帧渲染：只保留最新一帧，旧帧丢弃；blob 及时释放 ----
   let latest = null, scheduled = false, lastBlob = null, fc = 0, lt = performance.now();
@@ -61,15 +61,12 @@ export async function mount(el){
   const onF = (d) => {
     latest = d;
     if (d && typeof d.fps === 'number') fpsEl.textContent = 'FPS ' + d.fps.toFixed(1);
-    else {
-      fc++; const now = performance.now();
-      if (now - lt >= 1000){ fpsEl.textContent = 'FPS ' + (fc*1000/(now-lt)).toFixed(1); fc = 0; lt = now; }
-    }
+    else { fc++; const now = performance.now(); if (now - lt >= 1000){ fpsEl.textContent = 'FPS ' + (fc*1000/(now-lt)).toFixed(1); fc = 0; lt = now; } }
     if (!scheduled){ scheduled = true; requestAnimationFrame(draw); }
   };
   onFrame(onF);
 
-  // ---- 状态：开始/停止/错误 ----
+  // ---- 状态 ----
   const setBtns = (running) => { startBtn.disabled = running; stopBtn.disabled = !running; };
   const onS = (k, extra) => {
     if (k === 'streaming'){ stateEl.innerHTML = '<span class="pulse"></span>巡检中'; setBtns(true); }
@@ -88,26 +85,38 @@ export async function mount(el){
   };
   stopBtn.onclick = () => { stateEl.innerHTML = '停止中…'; stopStream(); };
 
-  // ---- 实时事件 feed：轮询会话列表，展示最新会话的事件 ----
-  let seen = new Set(), timer = null;
+  // ---- 实时事件 feed：轮询会话列表 + 事件库，点事件看详情 ----
+  let seen = new Set(), timer = null, EVENTS = [], curSess = '';
   async function poll(){
     try {
-      const sessions = await api.getSessions();
-      const latest_sess = sessions[0];
-      if (!latest_sess){ feedEl.innerHTML = empty('暂无会话'); countEl.textContent = '0'; return; }
-      const evs = (latest_sess.events || []).slice().sort((a,b) => String(b.id) < String(a.id) ? -1 : 1).slice(0, 30);
-      const fresh = evs.filter(e => !seen.has(e.id));
+      const [sessions, events] = await Promise.all([api.getSessions(), api.getEvents()]);
+      EVENTS = events;
+      const s = sessions[0];
+      if (!s){ feedEl.innerHTML = empty('暂无会话'); countEl.textContent = '0'; return; }
+      curSess = s.id;
+      const evs = (s.events || []).slice(0, 30);
       if (!seen.size) evs.forEach(e => seen.add(e.id));
-      feedEl.innerHTML = evs.length ? evs.map(e => `
-        <div class="feed-item ${fresh.find(f=>f.id===e.id) ? 'new' : ''}">
-          <img class="fi-thumb" src="/snapshots/${esc(latest_sess.id)}/${esc(e.folder)}/1.jpg" loading="lazy" onerror="this.style.visibility='hidden'">
+      const fresh = evs.filter(e => !seen.has(e.id)); evs.forEach(e => seen.add(e.id));
+      feedEl.innerHTML = evs.length ? evs.map(e => {
+        const cat = (e.folder || '').split('-').pop();
+        const isNew = fresh.some(f => f.id === e.id);
+        return `<div class="feed-item ${isNew ? 'new' : ''}" data-folder="${esc(e.folder)}">
+          <img class="fi-thumb" src="/snapshots/${esc(s.id)}/${esc(e.folder)}/1.jpg" loading="lazy" onerror="this.style.visibility='hidden'">
           <div class="fi-main">
-            <div class="fi-top">${fresh.find(f=>f.id===e.id) ? '<span class="feed-new-tag">新</span>' : ''}<b>${esc(e.id)}</b>${e.has_analyze ? catBadge('已分析') : ''}</div>
+            <div class="fi-top">${isNew ? '<span class="feed-new-tag">新</span>' : ''}${catBadge(cat)}${e.has_analyze ? '<span class="pill">已分析</span>' : '<span class="pill">未分析</span>'}</div>
             <div class="fi-time">${esc(e.timestamp)}</div>
           </div>
-        </div>`).join('') : empty('该会话暂无事件');
-      countEl.textContent = latest_sess.event_count + ' 事件';
-    } catch (e) { /* 轮询失败静默，下次重试 */ }
+          <span class="ri-arrow">›</span>
+        </div>`;
+      }).join('') : empty('该会话暂无事件');
+      countEl.textContent = s.event_count + ' 事件';
+      feedEl.querySelectorAll('.feed-item').forEach(it => it.onclick = () => {
+        const folder = it.dataset.folder;
+        const full = findEventByFolder(EVENTS, folder);
+        if (full) openEventDetail(full);
+        else openBasicEventDetail({ session: curSess, folder, has_analyze: evs.find(x=>x.folder===folder)?.has_analyze });
+      });
+    } catch (e) { /* 轮询失败静默 */ }
     timer = setTimeout(poll, 2000);
   }
   poll();

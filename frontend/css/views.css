@@ -1,4 +1,4 @@
-﻿/* ============ ① 总览 ============ */
+/* ============ ① 总览 ============ */
 .dash-cols{display:grid;grid-template-columns:1.4fr 1fr;gap:14px}
 .dash-cols>div{min-width:0}
 .recent-list{display:flex;flex-direction:column;gap:2px}
@@ -114,3 +114,14 @@
   .brand{min-width:auto}
   .brand-sub{display:none}
 }
+
+/* ============ 可点行 / 过滤条（总览·实时） ============ */
+.recent-item,.feed-item{cursor:pointer}
+.ri-arrow{color:var(--text-mut);font-size:20px;flex:none;transition:.15s}
+.recent-item:hover .ri-arrow,.feed-item:hover .ri-arrow{color:var(--accent);transform:translateX(2px)}
+.recent-scroll{max-height:calc(100vh - 380px);overflow:auto}
+.filterbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 11px;background:var(--bg-2);border:1px solid var(--border);border-radius:10px;margin-bottom:12px}
+.filterbar .btn-group{display:flex;gap:6px}
+.filterbar .input{padding:5px 8px;font-size:12px;width:auto}
+.filter-sep{color:var(--text-mut);font-size:12px}
+.btn.sm.active{background:var(--accent-soft);border-color:var(--accent-2);color:var(--accent)}
