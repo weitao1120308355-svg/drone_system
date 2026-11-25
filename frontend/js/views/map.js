@@ -1,6 +1,6 @@
 // ============ ⑥ 地图 Map：原生 canvas 散点（不依赖外网瓦片，内网可用） ============
 import { api } from '../api.js';
-import { esc, empty, errBox } from '../ui.js';
+import { esc, empty, errBox, fmtTime } from '../ui.js';
 
 const CATCOLOR = { car:'#4c9fff', truck:'#2dd4bf', person:'#f5a623', 'Road cracks':'#f0574d', 'Road signs':'#a78bfa', muck:'#647688' };
 const fallback = ['#4c9fff','#2dd4bf','#f5a623','#f0574d','#a78bfa','#647688','#34d399'];
@@ -86,7 +86,7 @@ export async function mount(el){
       tip.style.left=Math.min(sx+14, W-250)+'px'; tip.style.top=(sy+14)+'px';
       tip.innerHTML=`<div class="mt-c">${esc(best.category)} #${best.id}</div>
         <div class="mt-m">${(+best.lat).toFixed(5)}, ${(+best.lon).toFixed(5)}</div>
-        <div class="mt-m">${best.timestamp ? new Date(best.timestamp).toLocaleString('zh-CN',{hour12:false}) : ''} ${best.severity?('· 严重度'+esc(best.severity)):''}</div>`;
+        <div class="mt-m">${best.timestamp ? fmtTime(best.timestamp) : ''} ${best.severity?('· 严重度'+esc(best.severity)):''}</div>`;
       draw(best);
     } else { tip.style.display='none'; if(lastHover) draw(lastHover=null); }
   };

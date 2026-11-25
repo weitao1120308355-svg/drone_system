@@ -1,7 +1,7 @@
 ﻿// ============ ② 实时巡检 Live ============
 import { startStream, stopStream, onFrame, offFrame, onState, offState, onStarted, offStarted, onEvent, offEvent } from '../socket.js';
 import { api } from '../api.js';
-import { catBadge, esc, toast, empty } from '../ui.js';
+import { catBadge, esc, toast, empty, folderStamp, fmtFolderTime } from '../ui.js';
 import { eventBadges, openEventDetail, openBasicEventDetail, findEventByFolder } from '../event.js';
 
 export const skeleton = `
@@ -85,10 +85,10 @@ export async function mount(el){
   let seen = new Set(), timer = null, inFlight = false, EVENTS = [], SESSIONS = [];
   function latestSess(){ return SESSIONS[0] || null; }
 
-  // 后端推流开始 / 新事件落库 → 立即刷新（不等 2s 轮询）
+  // 后端推流开始 / 新事件落库 / 分析完成 → 立即刷新（不等 10s 兜底轮询）
   const nudge = () => { if (timer) clearTimeout(timer); timer = setTimeout(poll, 60); };
   const onSt = () => nudge();   // stream_started：新一次运行开始 → 重查最新目录
-  const onEv = () => nudge();   // event_created：新事件落库 → 立刻刷出来
+  const onEv = () => nudge();   // event_created / analysis_done：新事件落库、分析完成 → 立刻刷出来
   onStarted(onSt); onEvent(onEv);
 
   // ---- 控制 ----
@@ -127,7 +127,7 @@ export async function mount(el){
         <img class="fi-thumb" src="/snapshots/${esc(s.id)}/${esc(e.folder)}/1.jpg" loading="lazy" onerror="this.style.visibility='hidden'">
         <div class="fi-main">
           <div class="fi-top">${isNew ? '<span class="feed-new-tag">新</span>' : ''}${badges}</div>
-          <div class="fi-time">${esc(e.timestamp)}</div>
+          <div class="fi-time">${fmtFolderTime(folderStamp(e.folder))}</div>
         </div>
         <span class="ri-arrow">›</span>
       </div>`;
@@ -151,12 +151,9 @@ export async function mount(el){
       if (!s){ feedEl.innerHTML = empty('暂无会话'); countEl.textContent = '0'; }
       else {
         let evs = (s.events || []).slice();
-        // 目录层没时间戳，按库里事件的 timestamp 倒序（库无记录的自然排后面）
-        evs.sort((a, b) => {
-          const ta = (findEventByFolder(EVENTS, a.folder) || {}).timestamp || '';
-          const tb = (findEventByFolder(EVENTS, b.folder) || {}).timestamp || '';
-          return String(tb).localeCompare(String(ta));
-        });
+        // 最新事件在上：按文件夹名里的时间倒序（零填充定长串，字典序==时间序；
+        // 比"查库取 timestamp"更可靠 —— 库里没记录的事件也有时间可排）
+        evs.sort((a, b) => folderStamp(b.folder).localeCompare(folderStamp(a.folder)));
         evs = evs.slice(0, 30);
         const fresh = new Set(evs.filter(e => !seen.has(e.id + '/' + e.folder)).map(e => e.id + '/' + e.folder));
         evs.forEach(e => seen.add(e.id + '/' + e.folder));
@@ -165,7 +162,9 @@ export async function mount(el){
     } catch (e) { /* 轮询失败静默，下次重试 */ }
     inFlight = false;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(poll, 2000);
+    // 兜底保险丝：正常刷新靠上面的推送即时触发，这里只兜「推送丢了」的边缘场景
+    // （页面刷新后 sid 变了 / 第二个标签页 / 非 web 路径启动），故放宽到 10s
+    timer = setTimeout(poll, 10000);
   }
   poll();
 

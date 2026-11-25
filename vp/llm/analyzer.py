@@ -6,6 +6,7 @@ import base64
 import gc
 import os
 import queue
+import re
 import threading
 import time
 from io import BytesIO
@@ -155,11 +156,20 @@ class LLM_Analyzer:
 
         return result.content if hasattr(result, 'content') else str(result)
 
+    @staticmethod
+    def _folder_stamp(name):
+        """从事件文件夹名提取时间部分，如 itemsID_1083-2026-11-05_17-55-04-541177-car → 2026-11-05_17-55-04
+        该串零填充定长 → 字典序 == 时间序，可直接用于排序。"""
+        m = re.search(r'itemsID_\d+-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})', str(name))
+        return m.group(1) if m else ''
+
     def get_client_analyze(self, client_id):
         """
-        获取 client 的所有 event 分析
+        获取 client 的所有 event 分析（最新事件优先）
         """
         event_list = self.get_evenlist(client_id)
+        # 按事件时间倒序：先分析最新的事件（原来 os.scandir 顺序是任意的）
+        event_list = sorted(event_list, key=lambda en: self._folder_stamp(en.name), reverse=True)
 
         history_list = []
 
@@ -297,6 +307,11 @@ class LLM_Analyzer:
         # VLM 分析完成 → 回填数据库(失败不影响已入库的 YOLO 字段,也不影响返回)
         self._backfill_to_db(event_dir, item_id, class_name, analyze_results, client_id=client_id)
 
+        # VLM 分析完成 → 推给前端,feed 的「已分析」徽章即时刷新
+        # (即使回填失败也推:md 已落盘,前端「已分析」判定以 md 为准)
+        cid = client_id or os.path.basename(os.path.dirname(os.path.normpath(str(event_dir))))
+        self._emit_analysis_done(cid, event_name)
+
         return analyze_results
 
     def _backfill_to_db(self, event_dir, item_id, class_name, analyze_results, client_id=None):
@@ -328,6 +343,20 @@ class LLM_Analyzer:
             )
         except Exception as e:
             logger.error("[DB] VLM回填异常 event_dir=%s: %s", event_dir, e)
+
+    def _emit_analysis_done(self, client_id, event_name):
+        """分析完成后推送给对应客户端（room=client_id），前端 feed 立即刷新。
+        失败只记日志 —— 前端有 10s 轮询兜底。"""
+        try:
+            from vp.streaming import stream_service
+            sio = getattr(stream_service, '_socketio', None)
+            if sio is not None and client_id:
+                sio.emit('analysis_done', {
+                    'client_id': client_id,
+                    'event_name': event_name,
+                }, room=client_id)
+        except Exception as ex:
+            logger.debug("[emit] analysis_done 推送失败: %s", ex)
 
     def get_evenlist(self, client_id):
         """

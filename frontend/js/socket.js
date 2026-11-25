@@ -4,6 +4,7 @@ const handlers = { frame: [], state: [], version: [], started: [], event: [] };
 let socket = null;
 let lastVersion = null;
 
+//执行具体数组中注册的回调函数
 function fire(type, ...args){
   for (const f of handlers[type]){ try { f(...args); } catch (e) { console.error(e); } }
 }
@@ -18,12 +19,14 @@ export function getSocket(){
   socket.on('stream_prepared', () => fire('state', 'streaming'));
   socket.on('stream_started', (d) => fire('started', (d && d.client_id) || null));
   socket.on('event_created', (d) => fire('event', d || {}));
+  socket.on('analysis_done', (d) => fire('event', d || {}));   // 分析完成 → 与 event_created 同走「该刷新 feed」通道
   socket.on('stream_stopping', () => fire('state', 'stopping'));
   socket.on('video_finished', () => fire('state', 'stopped'));
   socket.on('stream_error', (e) => fire('state', 'error', e));
   return socket;
 }
 
+//onFrame 将接收到的回调函数加入到handlers.frame数组中
 export const onFrame   = (cb) => handlers.frame.push(cb);
 export const offFrame  = (cb) => { const i = handlers.frame.indexOf(cb); if (i>=0) handlers.frame.splice(i,1); };
 export const onState   = (cb) => handlers.state.push(cb);

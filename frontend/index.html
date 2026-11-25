@@ -1,20 +1,53 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
+<!--
+  ============ 前端入口文件 ============
+  浏览器打开 http://127.0.0.1/ 时，后端返回这个文件。
+  浏览器按顺序解析：先加载 CSS/JS 资源，再渲染 body 里的结构。
+
+  文件分三部分：
+  1. <head>  —— 页面设置 + 声明要加载哪些外部资源（CSS、JS 库）
+  2. <body> —— 页面的固定骨架（顶栏、底栏、空内容区）
+  3. 最后一个 <script> —— 前端代码的入口，触发所有 JS 加载和执行
+-->
 <head>
-  <meta charset="utf-8">
+  <meta charset="utf-8">                          <!-- 文字编码 -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>无人机巡检系统</title>
+  <title>无人机巡检系统</title>                     <!-- 浏览器标签页标题 -->
+
+  <!--
+    <link> 的作用：告诉浏览器下载 CSS 文件并存进"样式规则表"。
+    下载后不执行，等 DOM 里的元素出现时，浏览器自动按 class/id 匹配规则、应用样式。
+    加载顺序 = 优先级（后面的覆盖前面的同名规则）。
+
+    三个文件的分工：
+    - tokens.css : 定义全局变量（颜色、圆角、字体），相当于"设计常量"
+    - base.css   : 跨所有视图共用的布局（顶栏、tab 导航、按钮、输入框、抽屉）
+    - views.css  : 每个视图内部的布局（视频区、feed 列表、问答卡片、图表）
+  -->
   <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/views.css">
+
+  <!--
+    <script src="..."> 的作用：告诉浏览器下载这个 JS 文件并立刻执行。
+    socket.io.min.js 执行后会往全局注入一个 io() 函数。
+    后面 socket.js 里调 io() 建 WebSocket 连接用的就是它。
+  -->
   <script src="/lib/socket.io.min.js"></script>
 </head>
 <body>
+  <!--
+    ============ 固定骨架：不管切哪个 tab，这些一直在 ============
+  -->
+
+  <!-- 顶栏：logo + 标题 + tab 导航 + 连接状态 -->
   <header class="topbar">
     <div class="brand">
       <span class="logo" aria-hidden="true">
+        <!-- 内联 SVG 图标（不占网络请求，直接写在 HTML 里） -->
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3.2"/><path d="M5 5l4 4M19 5l-4 4M5 19l4-4M19 19l-4-4"/>
+          <circle cx="12" cy="12" r="3.2"/><path d="M5 5l4 4M19 5l-4 4M5 19l4-4M19 19l-4 4"/>
           <circle cx="5" cy="5" r="1.6"/><circle cx="19" cy="5" r="1.6"/><circle cx="5" cy="19" r="1.6"/><circle cx="19" cy="19" r="1.6"/>
         </svg>
       </span>
@@ -23,6 +56,14 @@
         <div class="brand-sub">UAV INSPECTION CONSOLE</div>
       </div>
     </div>
+
+    <!--
+      Tab 导航：
+      - href="#/live" ：点击后浏览器把地址栏 hash 改成 #/live（不刷新页面、不发后端请求）
+      - data-view="live"：自定义属性，给 app.js 用（判断哪个 tab 该高亮）
+      - app.js 监听了 window 的 hashchange 事件：hash 变了就调 render()，
+        render() 读 location.hash 决定挂载哪个视图
+    -->
     <nav class="tabs" id="tabs">
       <a href="#/overview"  data-view="overview"  class="tab">总览</a>
       <a href="#/live"      data-view="live"      class="tab">实时巡检</a>
@@ -32,13 +73,31 @@
       <a href="#/map"       data-view="map"       class="tab">地图</a>
       <a href="#/settings"  data-view="settings"  class="tab">设置</a>
     </nav>
+
+    <!--
+      连接状态指示灯：
+      app.js 通过 document.getElementById('conn') 找到这个元素，
+      注册 onState 回调，后端连接状态变化时改这里的文字和颜色
+    -->
     <div class="top-status">
       <span class="conn" id="conn"><i></i><b>连接中</b></span>
     </div>
   </header>
 
+  <!--
+    主内容区：初始是空的。
+    app.js 的 render() 会把对应视图的 skeleton（HTML 字符串）塞进来，
+    再调视图的 mount() 绑按钮、拉数据、注册回调。
+    切 tab 时先清空、再塞新的。
+  -->
   <main id="main" class="main"></main>
 
+  <!--
+    底部状态条：固定不动，JS 按 id 找到 <b> 元素改文字
+    - sb-version: app.js 注册 onVersion 回调，后端推 connection_status 时更新
+    - sb-stream : app.js 注册 onState 回调，巡检状态变化时更新
+    - sb-frame  : app.js 注册 onFrame 回调，每帧到达时更新时间戳
+  -->
   <footer class="statusbar">
     <div class="sb-item">后端<b id="sb-version">—</b></div>
     <div class="sb-item">流<b id="sb-stream">未启动</b></div>
@@ -46,10 +105,26 @@
     <div class="sb-item right">数据源 vp_data.db · 只读</div>
   </footer>
 
+  <!--
+    三个"弹层根"容器（初始为空，JS 需要时往里面塞内容）：
+    - drawer-root : 右侧抽屉（事件详情面板），由 event.js 的 openEventDetail() 填充
+    - modal-root  : 模态框（如快照大图），由 ui.js 的 openModal() 填充
+    - toast-root  : 右下角提示气泡，由 ui.js 的 toast() 填充，几秒后自动消失
+  -->
   <div id="drawer-root"></div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root"></div>
 
+  <!--
+    前端代码入口（唯一在 index.html 里直接引用的 JS）：
+    - type="module" 表示支持 import/export 语法
+    - 浏览器下载后执行 app.js
+    - app.js 顶部 import socket.js / api.js / ui.js / event.js / views/*.js
+      浏览器会依次请求这些文件并执行（ES module 自动处理依赖顺序）
+    - app.js 末尾执行 getSocket()（建 WebSocket 连接）+ render()（首次渲染）
+
+    这就是前端所有代码的起点。
+  -->
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

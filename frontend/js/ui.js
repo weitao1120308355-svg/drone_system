@@ -1,18 +1,26 @@
 ﻿// ============ 通用组件与工具（无依赖） ============
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
 
+// 统一时间格式：2026年11月06日09:47:38
 export function fmtTime(iso){
   if (!iso) return '—';
-  const d = new Date(iso);
-  if (isNaN(d)) return iso;
+  const d = (iso instanceof Date) ? iso : new Date(iso);
+  if (isNaN(d)) return String(iso);
   const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return `${d.getFullYear()}年${p(d.getMonth()+1)}月${p(d.getDate())}日${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
-export function fmtShort(iso){
-  if (!iso) return '—';
-  const d = new Date(iso); if (isNaN(d)) return iso;
-  const p = (n) => String(n).padStart(2, '0');
-  return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+export function fmtShort(iso){ return fmtTime(iso); }   // 全量统一格式后与 fmtTime 相同，保留别名兼容旧调用
+
+// 事件文件夹名里的时间：itemsID_1083-2026-11-06_09-47-38-405260-car → 2026-11-06_09-47-38
+// （末尾 405260 是微秒，仅用于保证同一秒内两个事件文件夹名不撞，不参与显示）
+export function folderStamp(folder){
+  const m = String(folder || '').match(/itemsID_\d+-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})/);
+  return m ? m[1] : '';
+}
+export function fmtFolderTime(stamp){
+  const m = String(stamp || '').match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
+  if (!m) return '—';
+  return `${m[1]}年${m[2]}月${m[3]}日${m[4]}:${m[5]}:${m[6]}`;
 }
 
 export function sevBadge(sev){

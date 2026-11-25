@@ -4,6 +4,13 @@ import { esc, sevBadge, realBadge, catBadge, fmtTime, closeDrawer, empty, errBox
 import { openEventDetail } from '../event.js';
 
 let ALL = [];
+// 默认时间范围：一个月前 → 今天
+function defRange(){
+  const p = (n) => String(n).padStart(2, '0');
+  const dstr = (d) => `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+  const to = new Date(); const from = new Date(); from.setDate(from.getDate() - 30);
+  return { from: dstr(from), to: dstr(to) };
+}
 const state = { cat: 'all', sev: 'all', real: 'all', kw: '', from: '', to: '' };
 
 export const skeleton = `
@@ -28,6 +35,13 @@ export const skeleton = `
 
 export async function mount(el){
   try { ALL = await api.getEvents(); } catch (e) { el.querySelector('#ev-tbl').innerHTML = errBox(e); return; }
+
+  // 初始日期：一个月前 → 今天
+  const def = defRange();
+  el.querySelector('#ev-from').value = def.from;
+  el.querySelector('#ev-to').value = def.to;
+  state.from = def.from; state.to = def.to;
+
   const cats = [...new Set(ALL.map(e => e.category))];
   el.querySelector('#ev-cat').insertAdjacentHTML('beforeend', cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''));
   el.querySelector('#ev-cat').onchange = e => { state.cat = e.target.value; refresh(el); };
@@ -37,9 +51,10 @@ export async function mount(el){
   el.querySelector('#ev-to').onchange = e => { state.to = e.target.value; refresh(el); };
   el.querySelector('#ev-kw').oninput = e => { state.kw = e.target.value.trim(); refresh(el); };
   el.querySelector('#ev-reset').onclick = () => {
-    Object.assign(state, { cat:'all', sev:'all', real:'all', kw:'', from:'', to:'' });
+    const def = defRange();   // 重置回默认（一个月前 → 今天）
+    Object.assign(state, { cat:'all', sev:'all', real:'all', kw:'', from:def.from, to:def.to });
     ['ev-cat','ev-sev','ev-real'].forEach(id => el.querySelector('#'+id).value = 'all');
-    el.querySelector('#ev-from').value = ''; el.querySelector('#ev-to').value = ''; el.querySelector('#ev-kw').value = '';
+    el.querySelector('#ev-from').value = def.from; el.querySelector('#ev-to').value = def.to; el.querySelector('#ev-kw').value = '';
     refresh(el);
   };
   refresh(el);

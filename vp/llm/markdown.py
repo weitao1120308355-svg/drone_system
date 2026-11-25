@@ -125,28 +125,31 @@ def parse_analyze_result(md_text: str) -> dict:
     if not md_text or not isinstance(md_text, str):
         return result
 
+    # LLM 偶尔把键加粗（"- **判定**: 真实"），键后允许 * 号；值也顺手剥掉 *
+    _clean = lambda s: s.strip().strip('*').strip()
+
     # is_real ← "- 判定：真实 / 误检"
-    m = re.search(r'判定\s*[：:]\s*(.+)', md_text)
+    m = re.search(r'判定\s*\**\s*[：:]\s*(.+)', md_text)
     if m:
-        val = m.group(1).strip()
+        val = _clean(m.group(1))
         if '误检' in val:
             result['is_real'] = False        # 含「误检」→ 保守判误检
         elif '真实' in val:
             result['is_real'] = True
 
     # analysis_confidence ← "- 置信度：高 / 中 / 低"
-    m = re.search(r'置信度\s*[：:]\s*(高|中|低)', md_text)
+    m = re.search(r'置信度\s*\**\s*[：:]\s*(高|中|低)', md_text)
     if m:
         result['analysis_confidence'] = m.group(1)
 
     # severity ← "- 严重等级：低 / 中 / 高"
-    m = re.search(r'严重等级\s*[：:]\s*(低|中|高)', md_text)
+    m = re.search(r'严重等级\s*\**\s*[：:]\s*(低|中|高)', md_text)
     if m:
         result['severity'] = m.group(1)
 
     # suggestion ← "- 处置建议：……"
-    m = re.search(r'处置建议\s*[：:]\s*(.+)', md_text)
+    m = re.search(r'处置建议\s*\**\s*[：:]\s*(.+)', md_text)
     if m:
-        result['suggestion'] = m.group(1).strip()
+        result['suggestion'] = _clean(m.group(1))
 
     return result

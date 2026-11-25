@@ -1,6 +1,6 @@
 // ============ ⑤ 智能问答 QA ============
 import { api } from '../api.js';
-import { esc, toast, empty } from '../ui.js';
+import { esc, toast, empty, fmtTime } from '../ui.js';
 
 export const skeleton = `
 <div class="view-head"><div><div class="view-title">智能问答</div><div class="view-desc">用自然语言查询历史数据（LLM 翻译条件 → 固定 SQL → LLM 写回答）</div></div><button class="btn sm" id="qa-clear">清空</button></div>
@@ -65,7 +65,7 @@ export async function mount(el){
     btn.disabled = true; btn.textContent = '查询中…'; err.style.display = 'none';
     try {
       const data = await api.ask(q);
-      data.time = new Date().toLocaleString('zh-CN', { hour12: false });
+      data.time = fmtTime(new Date());   // 统一格式：2026年11月06日09:47:38
       list.insertAdjacentElement('afterbegin', card(data, true));
       input.value = '';
     } catch (e) {
