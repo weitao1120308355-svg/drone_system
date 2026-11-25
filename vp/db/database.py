@@ -35,7 +35,7 @@ def _db_url() -> str:
 
 
 # 全局引擎。check_same_thread=False 允许多线程使用（配合「用完即关 session」的约定）
-engine = create_engine(_db_url(), connect_args={'check_same_thread': False})
+engine = create_engine(_db_url(), connect_args={'check_same_thread': False, 'timeout': 30})  # timeout: SQLite 多进程写入的 busy 超时
 
 # session 工厂：每次需要读写时从这里拿一个新 session
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)

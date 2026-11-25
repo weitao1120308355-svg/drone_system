@@ -28,6 +28,7 @@ def register(app, socketio):
     # 延迟导入 stream_service（避免循环导入）
     from vp.streaming import stream_service
 
+    #浏览器打开127.0.0.1默认载入index.html
     @app.route('/')
     def home():
         return send_from_directory(_app.static_folder, 'index.html')
@@ -209,7 +210,9 @@ def register(app, socketio):
         return jsonify({'cleared': n})
 
     @socketio.on('connect')
-    def handle_connect():
+    def handle_connect(auth=None):
+        # Flask-SocketIO 5.x 客户端 connect 带 auth 时调用 handler(auth),不带时 handler()
+        # 声明 auth=None 兼容两种,否则带 auth 的连接会抛 TypeError
         client_id = request.sid
         stream_service.handle_connect(client_id)
         code_info = get_git_version()
@@ -221,7 +224,8 @@ def register(app, socketio):
         }, room=client_id)
 
     @socketio.on('disconnect')
-    def handle_disconnect():
+    def handle_disconnect(reason=None):
+        # socket.io 5.x 断开时会把 reason 传给 handler
         client_id = request.sid
         stream_service.handle_disconnect(client_id)
         socketio.emit('connection_closed', {'client_id': client_id}, room=client_id)

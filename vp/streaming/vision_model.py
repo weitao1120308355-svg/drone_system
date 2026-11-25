@@ -22,9 +22,14 @@ import torch
 from ultralytics.data.augment import LetterBox
 from ultralytics.utils.plotting import Annotator, colors
 
-from vp.io import AsyncVideoWriter, AsyncFrameEncoder, M_Annotator, AsyncStreamEncoder
+from vp.io import AsyncVideoWriter, AsyncFrameEncoder, M_Annotator, AsyncStreamEncoder, FastAnnotator
 from vp.logging_config import setup_logger
 logger = setup_logger()
+
+# 早点把 cv2/torch 并行度定下来：OCR(paddle) 初始化会把 OMP 线程数改成 1,
+# 若不显式设置,letterbox/resize/绘制会退化成单线程（实测吞吐掉一半）。
+from vp.utils.runtime_tuning import apply_thread_tuning  # noqa: E402
+apply_thread_tuning('vision_model 加载')
 
 # RTSP 解码后端: "cv2" (默认) 或 "pyav"。只对 rtsp:// 源生效,mp4 等文件永远用 cv2。
 _RTSP_BACKEND = os.environ.get("VP_RTSP_BACKEND", "cv2").strip().lower()
@@ -90,7 +95,57 @@ from vp.utils.coord_transform_m4td import (
 )
 
 
+def _env_int(name, default):
+    """读整数环境变量；未设置/空串/非法值时用默认值,避免现场配置写错导致启动失败。"""
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == '':
+        return int(default)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        logger.warning("环境变量 %s=%r 不是整数, 使用默认值 %s", name, raw, default)
+        return int(default)
+
+
+def _env_float(name, default):
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == '':
+        return float(default)
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        logger.warning("环境变量 %s=%r 不是数字, 使用默认值 %s", name, raw, default)
+        return float(default)
+
+
+class _DropCounter:
+    """
+    丢弃计数 + 限流告警。
+
+    原来队列满时是静默丢帧：现场只能看到'视频跳帧',看不到丢在哪一段、丢了多少。
+    这里把丢弃点计数并按 warn_interval 限流打日志,5 路并发排查时能直接定位瓶颈环节。
+    """
+
+    def __init__(self, name, warn_interval=5.0):
+        self.name = name
+        self.warn_interval = warn_interval
+        self.count = 0
+        self._last_warn = time.time()
+
+    def hit(self, n=1):
+        self.count += n
+        now = time.time()
+        if now - self._last_warn > self.warn_interval:
+            self._last_warn = now
+            logger.warning("[%s] 累计丢弃 %d 帧: 下游处理速度跟不上输入（队列已满）",
+                           self.name, self.count)
+
+
 class VisionModel:
+    # 只画框、不画文字的类别：cls 5/6(汽车/卡车) 按产品要求只显示框。
+    # 标线异常(cls 10) 已恢复正常的框 + 文字绘制。
+    NO_TEXT_CLASSES = (5, 6)
+
     def __init__(
         self,
         source_path,
@@ -108,12 +163,32 @@ class VisionModel:
         height_bias=12,
         img_root="img_for_analyze",
         device_id="001",
-        max_draw_targets=10,   # 新增：画面上最多绘制多少个目标框，超出的目标只统计不绘制
+        job_id=None,          # 新增（测试服务器对接）：本次任务的 job 编号,来自启动请求的 jobId
+        max_draw_targets=10,   # 画面上最多绘制多少个目标框,超出的目标只统计不绘制
+        max_label_targets=10,   # 其中最多给多少个目标画文字标牌（框照画,只是不带文字）
     ):
         self.img_root = img_root
         self.img_dir = os.path.join(self.img_root, client_id)
         self.device_id = device_id
-        self.max_draw_targets = max_draw_targets
+        self.job_id = job_id  # 新增（测试服务器对接）：本次任务的 job 编号
+
+        # 绘制预算：框额度与文字额度分开,可用环境变量在部署现场调,不用改代码
+        self.max_draw_targets = _env_int("VP_MAX_DRAW_TARGETS", max_draw_targets)
+        self.max_label_targets = _env_int("VP_MAX_LABEL_TARGETS", max_label_targets)
+
+        # 绘制后端: "fast"(默认, cv2 + sprite 缓存) 或 "pil"(原 PIL 全帧路径, 出问题时可回退)
+        # 注意: 部署脚本 .ps1 未纳入 git, 所以这里的默认值必须是 fast, 不能依赖脚本设置。
+        self.render_backend = os.getenv("VP_RENDER_BACKEND", "fast").strip().lower()
+        if self.render_backend not in ("fast", "pil"):
+            logger.warning("未知的 VP_RENDER_BACKEND=%r, 回落到 fast", self.render_backend)
+            self.render_backend = "fast"
+        self.fast_annotator = None
+        logger.info(
+            "绘制后端: %s, 框额度: %d, 文字额度: %d",
+            self.render_backend,
+            self.max_draw_targets,
+            self.max_label_targets,
+        )
         if detect:
             self.det_processor = Detect_Processor()
         else:
@@ -150,6 +225,10 @@ class VisionModel:
         self.seg_result_queue = queue.Queue(maxsize=max_queue_size)
         self.frame_queue = queue.Queue(maxsize=max_queue_size // 3)
 
+        # 丢帧可视性：分别统计'输入来不及处理'和'推理结果来不及后处理'两处丢弃
+        self.frame_drop = _DropCounter('frame_queue/' + client_id)
+        self.result_drop = _DropCounter('result_queue/' + client_id)
+
         self.cap = _open_capture(self.source_path)
         self._set_capture_buffer_size()
 
@@ -177,19 +256,25 @@ class VisionModel:
             max_queue_size=1000,
         )
 
-        self.async_encoder = AsyncFrameEncoder(
+        self.async_encoder = AsyncStreamEncoder(
             client_id,
             self.stream_service,
             60,
             mode=self.source_path[:4],
-            fps=self.fps
+            fps=self.fps,
+            device_id=self.device_id,
+            job_id=self.job_id  # 新增（测试服务器对接）
         )
 
+        # LLM 未使能时事件截图整体关闭：不判断事件、不生成快照
+        analyzer = getattr(self.stream_service, "analyzer", None)
+        snapshot_enable = bool(analyzer.enable) if analyzer is not None else False
         self.snapshoter = SnapshotReasoner(
             save_dir="snapshots",
             video_width=self.video_width,
             video_height=self.video_height,
             client_id=client_id,
+            enable=snapshot_enable,
         )
 
         self.world_xyt_history = defaultdict(list)
@@ -294,8 +379,10 @@ class VisionModel:
                     if not self.frame_queue.full():
                         self.frame_queue.put(frame_data)
                     else:
+                        # 处理速度跟不上码流：丢最旧的帧,保证画面尽量接近实时
                         _ = self.frame_queue.get()
                         self.frame_queue.put(frame_data)
+                        self.frame_drop.hit()
                     frame_idx += 1
 
                 logger.debug(
@@ -338,7 +425,9 @@ class VisionModel:
     def collect_batch(self):
         batch = []
         self.batch_size = 8
-        deadline = time.time() + 10.0  # 最多等 10 秒攒批
+        # 攒批超时：原来固定 10 秒,一旦某路码流变慢,帧会在队列里压 10 秒然后整批丢掉；
+        # 现在超时后返回不满的批（由调用方补齐再推理）,帧不会凭空消失。
+        deadline = time.time() + _env_float('VP_BATCH_WAIT', 0.5)
         while len(batch) < self.batch_size:
             if (
                 self.client_id not in self.stream_service.active_streams
@@ -357,7 +446,7 @@ class VisionModel:
 
 
 
-    def process_batch(self, batch_data):
+    def process_batch(self, batch_data, valid_count=None):
         if not batch_data:
             return
 
@@ -368,6 +457,11 @@ class VisionModel:
         results = self.det_processor(frames)
         if results is None:
             return
+        # 末尾凑不满一批时用重复帧补齐（固定 batch 的 engine 不能变 batch）,
+        # 这里把补齐出来的结果丢掉,避免把重复帧写进输出视频
+        if valid_count is not None:
+            results = results[:valid_count]
+            metadata_list = metadata_list[:valid_count]
 
         infer_dur = (time.time() - infer_start + 0.0001)
         cur_infer_fps = 1 / infer_dur * len(frames)
@@ -382,6 +476,7 @@ class VisionModel:
             else:
                 self.result_queue.get()
                 self.result_queue.put(result_data)
+                self.result_drop.hit()
 
     def model_infer_thread(self):
         logger.debug("进入推理子线程")
@@ -391,11 +486,15 @@ class VisionModel:
         ):
             try:
                 batch = self.collect_batch()
-                if len(batch) < self.batch_size:
+                if not batch:
                     time.sleep(0.016)
-                    logger.info("batch size < %d, 跳过推理", self.batch_size)
                     continue
-                self.process_batch(batch)
+                valid_count = len(batch)
+                if valid_count < self.batch_size:
+                    # 整批丢掉会直接损失最多 7 帧（流结束时必然发生）,
+                    # 这里用最后一帧补齐再推理,只丢补齐出来的重复结果
+                    batch = batch + [batch[-1]] * (self.batch_size - valid_count)
+                self.process_batch(batch, valid_count=valid_count)
             except Exception as e:
                 logger.error("Model Infer Thread Error: %s", e)
                 time.sleep(0.1)
@@ -476,11 +575,13 @@ class VisionModel:
                             pil=self.pil,
                         )
 
-                        self.snapshoter.enqueue_frame(
-                            items_info,
-                            items_info_txt_list,
-                            processed_frame,
-                        )
+                        # LLM 未使能时不生成事件,直接跳过截图入队
+                        if self.snapshoter.enable:
+                            self.snapshoter.enqueue_frame(
+                                items_info,
+                                items_info_txt_list,
+                                processed_frame,
+                            )
 
                         disp_dur = (time.time() - disp_start) * 1e3
                         logger.debug("display render: %.2f ms", disp_dur)
@@ -642,6 +743,79 @@ class VisionModel:
         track_disp=True,
         pil=False,
     ):
+        """
+        在 frame 上原地绘制检测框与标牌,返回同一个 ndarray（不再产生整帧拷贝）。
+
+        快路径（默认）：cv2 画框 + 行级文字 sprite 缓存,见 vp/io/fast_annotator.py。
+        需要绘制分割 mask,或环境变量 VP_RENDER_BACKEND=pil 时,回退到原来的 PIL 实现。
+        """
+        need_masks = show_seg and seg_results is not None and seg_results.masks is not None
+        if self.render_backend == "pil" or need_masks:
+            return self._result_disp_pil(
+                seg_results=seg_results,
+                detect_results=detect_results,
+                frame=frame,
+                info_txt_list=info_txt_list,
+                font_size=font_size,
+                line_width=line_width,
+                show_seg=show_seg,
+                show_detect=show_detect,
+                track_disp=track_disp,
+                pil=pil,
+            )
+
+        if not show_detect or detect_results is None or detect_results.boxes is None:
+            return frame
+
+        boxes = detect_results.boxes
+        if len(boxes) == 0:
+            return frame
+
+        # 一次同步取回全部字段：原先在循环里逐框 box.xyxy[0].cpu(),10 个框就是 10 次 GPU->CPU
+        xyxy = boxes.xyxy.cpu().numpy()
+        clss = boxes.cls.cpu().numpy().astype(int)
+
+        # 按框面积降序占用绘制额度：近处/大目标优先,而不是 tensor 顺序里的前几个
+        area = (xyxy[:, 2] - xyxy[:, 0]) * (xyxy[:, 3] - xyxy[:, 1])
+        order = np.argsort(-area)[: self.max_draw_targets]
+
+        # 字号与 PIL 路径保持一致：pil=True 时原实现用的是 font_size + 4
+        annotator = self._get_fast_annotator(font_size + 4 if pil else font_size, line_width)
+        for rank, idx in enumerate(order):
+            cls = int(clss[idx])
+            # 文字额度单独一档：框可以多画,标牌只给排在前面的几个
+            txt = ""
+            if (
+                rank < self.max_label_targets
+                and info_txt_list
+                and cls not in self.NO_TEXT_CLASSES
+            ):
+                txt = info_txt_list[idx]
+            annotator.draw(frame, xyxy[idx], txt, colors(cls))
+        return frame
+
+    def _get_fast_annotator(self, font_size, line_width):
+        """FastAnnotator 与分辨率无关,构造一次即可复用（sprite 缓存也挂在它上面）。"""
+        annotator = getattr(self, "fast_annotator", None)
+        if annotator is None:
+            annotator = FastAnnotator(font_size=font_size, lw=line_width)
+            self.fast_annotator = annotator
+        return annotator
+
+    def _result_disp_pil(
+        self,
+        seg_results,
+        detect_results,
+        frame,
+        info_txt_list,
+        font_size,
+        line_width,
+        show_seg=False,
+        show_detect=True,
+        track_disp=True,
+        pil=False,
+    ):
+        """原 PIL 绘制路径,保留作为回退（VP_RENDER_BACKEND=pil / 需要画 mask 时）。"""
         if self.first_process:
             self.annotator = M_Annotator(
                 im=frame,
@@ -700,16 +874,10 @@ class VisionModel:
                 draw_num += 1
                 cls = int(box.cls[0].cpu().item())
 
-                # if cls == 5 or cls == 6: #不绘制车辆以及货车的显示框
-                #     break
-
                 xyxy = box.xyxy[0].cpu().numpy()
-                
 
-            
-                #info_txt = "" if (not info_txt_list) or (cls ==5 or cls == 6) else info_txt_list[idx]
-                info_txt = "" if (not info_txt_list) else info_txt_list[idx]
-
+                # cls 5/6(车辆) 只画框不画文字,见 NO_TEXT_CLASSES
+                info_txt = "" if (not info_txt_list) or (cls in self.NO_TEXT_CLASSES) else info_txt_list[idx]
                 self.annotator.draw_custom_box(xyxy, info_txt, color=colors(cls))
 
         return self.annotator.result()

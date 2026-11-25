@@ -28,13 +28,18 @@ class SnapshotReasoner:
         video_width=1920,
         video_height=1080,
         client_id="None",
+        enable=True,
     ):
+        # LLM 未使能时不生成任何事件（不判断触发、不截图、不存 TXT）
+        self.enable = bool(enable)
         self.client_id = client_id
         self.base_path = os.getcwd()
         self.save_dir = os.path.join(self.base_path, save_dir, self.client_id)
         if not os.path.exists(self.save_dir):
             os.makedirs(self.save_dir)
         logger.info("[SnapshotReasoner] 初始化, save_dir=%s", self.save_dir)
+        if not self.enable:
+            logger.info("[SnapshotReasoner] LLM 未使能,事件截图功能已禁用（不生成任何事件）")
 
         self.interval_frames = interval_frames
         self.capture_count = capture_count
@@ -228,6 +233,8 @@ class SnapshotReasoner:
         return new_events
 
     def start_capture(self, items_info=None):
+        if not self.enable:
+            return
         if not items_info:
             return
 
@@ -257,6 +264,8 @@ class SnapshotReasoner:
 
     def on_new_frame(self, frame, items_info_txt_list=None, items_info=None):
         """每帧调用一次，处理所有正在进行中的事件"""
+        if not self.enable:
+            return
         if not self.active_events:
             return
 
