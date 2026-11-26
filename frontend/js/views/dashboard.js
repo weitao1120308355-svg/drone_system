@@ -1,7 +1,7 @@
 ﻿// ============ ① 总览 Dashboard ============
 import { api, imgUrl } from '../api.js';
 import { fmtShort, esc, empty, hbars, errBox } from '../ui.js';
-import { eventBadges, openEventDetail } from '../event.js';
+import { eventListTags, eventSummary, openEventDetail } from '../event.js';
 
 export const skeleton = `
 <div class="view-head">
@@ -47,15 +47,14 @@ function inRange(e, range){
 
 export async function mount(el){
   try {
-    const [events, sessions] = await Promise.all([api.getEvents(), api.getSessions()]);
-    renderKpi(el, events, sessions);
+    const [events, summary] = await Promise.all([api.getEvents(), api.getEventSummary()]);
+    renderKpi(el, events, summary);
     renderCat(el, events);
     bindRecent(el, events, rangeFromDays(7));
   } catch (e) { el.innerHTML = errBox(e); }
 }
 
-function renderKpi(el, events, sessions){
-  const total = sessions.reduce((s, x) => s + (x.event_count || 0), 0);
+function renderKpi(el, events, summary){
   const judged = events.filter(e => e.is_real !== null && e.is_real !== undefined).length;
   const real = events.filter(e => e.is_real === true).length;
   const falseN = events.filter(e => e.is_real === false).length;
@@ -63,8 +62,8 @@ function renderKpi(el, events, sessions){
   const latest = events[0] ? events[0].timestamp : null;
   const K = (label, value, sub, tone) => `<div class="kpi ${tone||''}"><div class="k-label">${label}</div><div class="k-value">${value}</div><div class="k-sub">${sub||''}</div></div>`;
   el.querySelector('#d-kpi').innerHTML =
-    K('巡检次数', sessions.length, '会话总数', 'info') +
-    K('事件总数', total, '目录级全量') +
+    K('巡检会话', summary.session_count, '有入库事件的会话', 'info') +
+    K('事件总数', summary.event_count, '数据库全量') +
     K('已判定', judged, `近200 · 真实${real} 误检${falseN}`, judged ? 'good' : '') +
     K('误检', falseN, '近 200 条', falseN ? 'warn' : '') +
     K('已定位', geo, '含经纬度', 'info') +
@@ -104,14 +103,20 @@ function renderRecentList(el, allEvents, range){
   if (!list.length){ box.innerHTML = empty('该时间范围内没有事件'); return; }
   const CAP = 60;
   const show = list.slice(0, CAP);
-  box.innerHTML = `<div class="recent-list">` + show.map(e => `
+  box.innerHTML = `<div class="recent-list">` + show.map(e => {
+    const { category, severity, confidence, judgment } = eventListTags(e);
+    const summary = eventSummary(e);
+    const summaryText = esc(summary.text);
+    return `
     <div class="recent-item" data-id="${e.id}">
       ${e.image_path ? `<img class="ri-thumb" src="${imgUrl(e.image_path)}" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div class="ri-thumb"></div>'}
       <div class="ri-main">
-        <div class="ri-top">${eventBadges(e, !!e.analyze_result)}</div>
+        <div class="ri-top">${category} ${severity} ${confidence} ${judgment}</div>
+        <div class="ri-summary${summary.missing ? ' muted' : ''}" title="${summaryText}">${summaryText}</div>
         <div class="ri-time">${fmtShort(e.timestamp)} · 会话 ${esc(e.session_id)}</div>
       </div>
       <span class="ri-arrow">›</span>
-    </div>`).join('') + `</div>` + (list.length > CAP ? `<div class="note">仅显示前 ${CAP} 条</div>` : '');
+    </div>`;
+  }).join('') + `</div>` + (list.length > CAP ? `<div class="note">仅显示前 ${CAP} 条</div>` : '');
   box.querySelectorAll('.recent-item').forEach(it => it.onclick = () => openEventDetail(allEvents.find(x => x.id == it.dataset.id)));
 }

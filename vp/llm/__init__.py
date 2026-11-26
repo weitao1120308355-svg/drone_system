@@ -1,5 +1,5 @@
 """
-vp.llm - 大模型视觉分析模块
+vp.llm - 大模型视觉分析与巡检问答
 """
 
 from vp.llm.analyzer import LLM_Analyzer

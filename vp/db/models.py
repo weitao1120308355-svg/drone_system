@@ -9,7 +9,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Double, Float, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Double, Float, ForeignKey, Index, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from vp.db.database import Base
@@ -88,14 +88,29 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
-class QAHistory(Base):
-    """问答历史（每个问题一条：筛选条件、数据概况、回答），供 /qa 页面回看"""
-    __tablename__ = 'qa_history'
+class QASession(Base):
+    """一次连续问答会话，ended_at 为空时可以继续提问。"""
+    __tablename__ = 'qa_sessions'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class QAHistory(Base):
+    """会话内的一轮问答及其查询依据。"""
+    __tablename__ = 'qa_history'
+    __table_args__ = (Index('ix_qa_history_session_turn', 'session_id', 'turn_number', unique=True),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey('qa_sessions.id'))
+    turn_number: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, index=True)
     question: Mapped[str] = mapped_column(Text)
     filters: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     mode: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     total: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    result_rows: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    verified_query: Mapped[bool] = mapped_column(Boolean, default=False, server_default='0')
+    source_turns: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)

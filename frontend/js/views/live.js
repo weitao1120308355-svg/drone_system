@@ -1,24 +1,24 @@
 ﻿// ============ ② 实时巡检 Live ============
-import { startStream, stopStream, onFrame, offFrame, onState, offState, onStarted, offStarted, onEvent, offEvent } from '../socket.js';
+import { startStream, stopStream, onFrame, offFrame, onState, offState, onStarted, offStarted, onEvent, offEvent, currentPreparedStream } from '../socket.js';
 import { api } from '../api.js';
 import { catBadge, esc, toast, empty, folderStamp, fmtFolderTime } from '../ui.js';
 import { eventBadges, openEventDetail, openBasicEventDetail, findEventByFolder } from '../event.js';
 
 export const skeleton = `
 <div class="view-head">
-  <div><div class="view-title">实时巡检</div><div class="view-desc">实时视频帧 + 事件流（点事件看详情）</div></div>
+  <div><div class="view-title">实时巡检</div><div class="view-desc">处理后的视频与实时事件</div></div>
   <div class="map-stats"><span class="pill" id="lf-state"><span class="pulse"></span>待启动</span></div>
 </div>
 <div class="live">
   <div class="card live-video">
     <div class="stage">
-      <img id="frame" alt="实时视频">
-      <div class="stage-idle" id="lf-idle"><span class="ic">🛰</span><div>输入 RTSP / 视频地址后点击「开始巡检」</div></div>
+      <video id="lf-video" aria-label="算法处理后的视频" autoplay muted playsinline></video>
+      <div class="stage-idle" id="lf-idle"><span class="ic">🛰</span><div id="lf-message" role="status">输入 RTSP / 视频地址后点击「开始巡检」</div></div>
       <div class="fps" id="lf-fps">FPS —</div>
       <div class="hud" id="lf-hud"></div>
     </div>
     <div class="live-ctrl">
-      <input class="input" id="lf-rtsp" placeholder="rtsp:// 或本地视频路径" value="D:/原始视频素材/9.29/1.mp4">
+      <input class="input" id="lf-rtsp" placeholder="rtsp:// 或本地视频路径" value="E:/原始视频素材/5点位测试视频_720p/1.mp4">
       <button class="btn primary" id="lf-start">▶ 开始巡检</button>
       <button class="btn" id="lf-stop" disabled>■ 停止</button>
     </div>
@@ -30,39 +30,85 @@ export const skeleton = `
 </div>`;
 
 export async function mount(el){
-  const img = el.querySelector('#frame');
+  const video = el.querySelector('#lf-video');
   const fpsEl = el.querySelector('#lf-fps');
   const idleEl = el.querySelector('#lf-idle');
+  const messageEl = el.querySelector('#lf-message');
   const stateEl = el.querySelector('#lf-state');
   const startBtn = el.querySelector('#lf-start');
   const stopBtn = el.querySelector('#lf-stop');
   const feedEl = el.querySelector('#lf-feed');
   const countEl = el.querySelector('#lf-count');
 
-  // ---- 帧渲染：只保留最新一帧，旧帧丢弃；blob 及时释放 ----
-  let latest = null, scheduled = false, lastBlob = null, fc = 0, lt = performance.now();
-  function toSrc(p){
-    let data = p;
-    if (data && typeof data === 'object' && !(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data))
-      data = data.frame || data.image || data.data || data.jpeg;
-    if (data instanceof ArrayBuffer || ArrayBuffer.isView(data))
-      return { src: URL.createObjectURL(new Blob([data], { type: 'image/jpeg' })), isBlob: true };
-    if (typeof data === 'string')
-      return { src: data.startsWith('data:') ? data : 'data:image/jpeg;base64,' + data, isBlob: false };
-    return null;
+  let hls = null;
+  let playingStream = null;
+  let stopRequested = false;
+  function showVideoMessage(message){
+    messageEl.textContent = message;
+    idleEl.hidden = false;
   }
-  function draw(){
-    scheduled = false; if (!latest) return;
-    const r = toSrc(latest); latest = null; if (!r) return;
-    img.src = r.src; img.style.display = 'block'; idleEl.style.display = 'none';
-    if (lastBlob) URL.revokeObjectURL(lastBlob);
-    lastBlob = r.isBlob ? r.src : null;
+
+  function releaseVideo(){
+    if (!playingStream) return;
+    playingStream = null;
+    video.onplaying = null;
+    video.onerror = null;
+    if (hls) hls.destroy();
+    hls = null;
+    video.pause();
+    video.controls = false;
+    video.removeAttribute('src');
+    video.load();
   }
+
+  function playStream(stream){
+    if (stopRequested) return;
+    releaseVideo();
+    if (!stream?.hls_url){
+      showVideoMessage('未收到 HLS 播放地址');
+      return;
+    }
+
+    playingStream = stream;
+    const playbackError = (error) => {
+      if (playingStream !== stream) return;
+      console.error('HLS 播放失败', error);
+      releaseVideo();
+      showVideoMessage('HLS 播放失败，请检查流媒体服务后重新巡检');
+    };
+
+    showVideoMessage('正在连接 HLS 视频流…');
+    video.controls = true;
+    video.onplaying = () => { idleEl.hidden = true; };
+    video.onerror = () => playbackError(video.error);
+    try {
+      const url = new URL(stream.hls_url, window.location.href);
+      // 局域网浏览器需连接运行 start.local.ps1 的主机，而非自己的回环地址。
+      if (['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)){
+        url.hostname = window.location.hostname;
+      }
+
+      const Hls = window.Hls;
+      if (Hls?.isSupported()){
+        hls = new Hls();
+        hls.on(Hls.Events.ERROR, (_, error) => {
+          if (error.fatal) playbackError(error);
+        });
+        hls.loadSource(url.href);
+        hls.attachMedia(video);
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')){
+        video.src = url.href;
+      } else {
+        releaseVideo();
+        showVideoMessage('当前浏览器不支持 HLS 播放');
+      }
+    } catch (error) {
+      playbackError(error);
+    }
+  }
+
   const onF = (d) => {
-    latest = d;
-    if (d && typeof d.fps === 'number') fpsEl.textContent = 'FPS ' + d.fps.toFixed(1);
-    else { fc++; const now = performance.now(); if (now - lt >= 1000){ fpsEl.textContent = 'FPS ' + (fc*1000/(now-lt)).toFixed(1); fc = 0; lt = now; } }
-    if (!scheduled){ scheduled = true; requestAnimationFrame(draw); }
+    if (!stopRequested && typeof d?.fps === 'number') fpsEl.textContent = 'FPS ' + d.fps.toFixed(1);
   };
   onFrame(onF);
 
@@ -70,13 +116,32 @@ export async function mount(el){
   let stopWatchdog = null;
   const setBtns = (running) => { startBtn.disabled = running; stopBtn.disabled = !running; };
   const onS = (k, extra) => {
-    if (k === 'stopping' || k === 'stopped' || k === 'error') clearTimeout(stopWatchdog);
-    if (k === 'streaming'){ stateEl.innerHTML = '<span class="pulse"></span>巡检中'; setBtns(true); }
-    else if (k === 'stopped'){ stateEl.innerHTML = '已停止'; setBtns(false); fpsEl.textContent = 'FPS —'; }
-    else if (k === 'stopping'){ stateEl.innerHTML = '停止中…'; }
-    else if (k === 'error'){ stateEl.innerHTML = '错误'; setBtns(false); toast((extra && extra.error) || '流错误', 'bad'); }
+    if (k === 'streaming'){
+      if (stopRequested) return;
+      stateEl.innerHTML = '<span class="pulse"></span>巡检中';
+      setBtns(true);
+      playStream(extra);
+    } else if (k === 'stopping'){
+      stopRequested = true;
+      stateEl.textContent = '停止中…';
+      startBtn.disabled = true;
+      stopBtn.disabled = true;
+      releaseVideo();
+      showVideoMessage('正在停止巡检…');
+    } else if (k === 'stopped' || k === 'error' || k === 'offline'){
+      clearTimeout(stopWatchdog);
+      const message = { stopped: '巡检已停止', error: extra?.error || '巡检出错', offline: '后端连接已断开' }[k];
+      releaseVideo();
+      showVideoMessage(message);
+      stateEl.textContent = { stopped: '已停止', error: '错误', offline: '已断开' }[k];
+      fpsEl.textContent = 'FPS —';
+      setBtns(false);
+      if (k === 'error') toast(message, 'bad');
+    }
   };
   onState(onS);
+  const prepared = currentPreparedStream();
+  if (prepared) onS('streaming', prepared);
 
   // ---- 实时事件 feed：始终显示"最近一次巡检"的事件 ----
   // 每次「开始巡检」后端都会新建一个会话目录（sid 随页面刷新/连接变化），
@@ -95,21 +160,19 @@ export async function mount(el){
   startBtn.onclick = () => {
     const url = el.querySelector('#lf-rtsp').value.trim();
     if (!url){ toast('请输入 RTSP / 视频地址', 'bad'); return; }
+    stopRequested = false;
+    releaseVideo();
+    showVideoMessage('等待算法输出 HLS 视频流…');
     stateEl.innerHTML = '启动中…'; setBtns(true);
     seen.clear();   // 新一次运行：清掉"新事件"高亮标记，重新点亮
     startStream({ jobId: 'RES2', rtsp_url: url });
     nudge();        // 立即刷新，尽快切到新建的会话目录
   };
   stopBtn.onclick = () => {
-    stateEl.innerHTML = '停止中…';
-    startBtn.disabled = true; stopBtn.disabled = true;
+    onS('stopping');
     clearTimeout(stopWatchdog);
     // 看门狗：服务端无应答（流未注册等）→ 4s 后复位为"已停止"，按钮恢复可用
-    stopWatchdog = setTimeout(() => {
-      stateEl.innerHTML = '已停止';
-      startBtn.disabled = false; stopBtn.disabled = true;
-      fpsEl.textContent = 'FPS —';
-    }, 4000);
+    stopWatchdog = setTimeout(() => onS('stopped'), 4000);
     stopStream();
   };
 
@@ -168,5 +231,13 @@ export async function mount(el){
   }
   poll();
 
-  return () => { offFrame(onF); offState(onS); offStarted(onSt); offEvent(onEv); clearTimeout(timer); };
+  return () => {
+    offFrame(onF);
+    offState(onS);
+    offStarted(onSt);
+    offEvent(onEv);
+    releaseVideo();
+    clearTimeout(stopWatchdog);
+    clearTimeout(timer);
+  };
 }

@@ -2,11 +2,14 @@
 Flask 路由和 Socket.IO 事件处理
 """
 
+import json
 import os
 
-from flask import request, send_from_directory, jsonify, redirect
+from flask import Response, request, send_from_directory, jsonify, redirect
+from sqlalchemy import func
 
 from vp.llm import simple_markdown
+from vp.llm.markdown import extract_analysis_summary, parse_analyze_result
 from vp.logging_config import setup_logger
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -18,6 +21,28 @@ logger = setup_logger()
 # 全局占位符，由 register() 填充
 _app = None
 _socketio = None
+
+
+def _event_payload(event):
+    """事件管理和单条事件卡片共用的字段。"""
+    severity = event.severity
+    if not severity and event.analyze_result:
+        severity = parse_analyze_result(event.analyze_result)['severity']
+    return {
+        'id': event.id,
+        'session_id': event.session_id,
+        'trigger_id': event.trigger_id,
+        'timestamp': event.timestamp.isoformat() if event.timestamp else None,
+        'category': event.category,
+        'det_confidence': event.det_confidence,
+        'is_real': event.is_real,
+        'analysis_confidence': event.analysis_confidence,
+        'severity': severity,
+        'summary': extract_analysis_summary(event.analyze_result),
+        'attributes': event.attributes or {},
+        'image_path': event.image_path,
+        'analyze_result': event.analyze_result,
+    }
 
 
 def register(app, socketio):
@@ -150,30 +175,34 @@ def register(app, socketio):
         db = SessionLocal()
         try:
             rows = db.query(Event).order_by(Event.timestamp.desc()).limit(200).all()
-
-            def to_dict(e):
-                return {
-                    'id': e.id,
-                    'session_id': e.session_id,
-                    'trigger_id': e.trigger_id,
-                    'timestamp': e.timestamp.isoformat() if e.timestamp else None,
-                    'category': e.category,
-                    'det_confidence': e.det_confidence,
-                    'is_real': e.is_real,
-                    'analysis_confidence': e.analysis_confidence,
-                    'severity': e.severity,
-                    'suggestion': e.suggestion,
-                    'attributes': e.attributes or {},
-                    'image_path': e.image_path,
-                    'analyze_result': e.analyze_result,
-                }
-
-            return jsonify({'events': [to_dict(e) for e in rows]})
+            return jsonify({'events': [_event_payload(event) for event in rows]})
         except Exception as ex:
             logger.error("api_get_events 查询失败: %s", ex)
             return jsonify({'error': str(ex)}), 500
         finally:
             db.close()
+
+    @app.route('/api/events/summary')
+    def api_event_summary():
+        """查询总览使用的事件总数和入库事件所属的会话数。"""
+        from vp.db import Event, SessionLocal
+
+        with SessionLocal() as db:
+            event_count, session_count = db.query(
+                func.count(Event.id),
+                func.count(Event.session_id.distinct()),
+            ).one()
+        return jsonify({'event_count': event_count, 'session_count': session_count})
+
+    @app.route('/api/events/<int:event_id>')
+    def api_get_event(event_id):
+        from vp.db import Event, SessionLocal
+
+        with SessionLocal() as db:
+            event = db.get(Event, event_id)
+            if event is None:
+                return jsonify({'error': '找不到该事件'}), 404
+            return jsonify({'event': _event_payload(event)})
 
     # ==================== Socket.IO 事件 ====================
 
@@ -189,25 +218,41 @@ def register(app, socketio):
         if not question:
             return jsonify({'error': '请输入问题'}), 400
 
-        from vp.qa import handle_question
+        from vp.llm.qa import handle_question
         try:
             return jsonify(handle_question(question))
         except Exception as ex:
             logger.error("api_qa 失败: %s", ex)
             return jsonify({'error': str(ex)}), 500
 
+    @app.route('/api/qa/stream', methods=['POST'])
+    def api_qa_stream():
+        data = request.get_json(silent=True)
+        question = data.get('question') if isinstance(data, dict) else None
+        if not isinstance(question, str) or not question.strip():
+            return jsonify({'error': '请输入问题'}), 400
+
+        from vp.llm.qa import stream_question
+
+        def generate():
+            try:
+                for event in stream_question(question.strip()):
+                    yield json.dumps(event, ensure_ascii=False) + '\n'
+            except Exception as ex:
+                logger.exception('api_qa_stream 失败')
+                yield json.dumps({'type': 'error', 'message': str(ex)}, ensure_ascii=False) + '\n'
+
+        return Response(generate(), content_type='application/x-ndjson; charset=utf-8', headers={'X-Accel-Buffering': 'no'})
+
     @app.route('/api/qa/history')
     def api_qa_history():
-        from vp.qa import history as qa_history
-        limit = request.args.get('limit', 50, type=int)
-        return jsonify({'history': qa_history(limit=limit)})
+        from vp.llm.qa import history_for_web
+        return jsonify(history_for_web())
 
-    @app.route('/api/qa/history', methods=['DELETE'])
-    def api_qa_clear():
-        # 清空会话记录（前端 /clear 命令）
-        from vp.qa import clear_history
-        n = clear_history()
-        return jsonify({'cleared': n})
+    @app.route('/api/qa/session', methods=['DELETE'])
+    def api_qa_end_session():
+        from vp.llm.qa import end_current_session
+        return jsonify({'ended': end_current_session()})
 
     @socketio.on('connect')
     def handle_connect(auth=None):

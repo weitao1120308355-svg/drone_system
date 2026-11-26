@@ -45,5 +45,8 @@ def init_db() -> None:
     """建表（已存在的表不会改动）。服务启动时调用一次。"""
     # 延迟导入 models，确保所有模型都注册到 Base.metadata
     from vp.db import models  # noqa: F401
+    from vp.db.qa_sessions import migrate_qa_history
+
     Base.metadata.create_all(engine)
+    migrate_qa_history(engine)
     logger.info("数据库初始化完成: %s", engine.url)

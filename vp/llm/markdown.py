@@ -3,6 +3,7 @@ Markdown 工具 - 简单的 Markdown→HTML 转换（不依赖外部库）
 """
 
 import re
+from typing import Optional
 
 # 表格处理
 def process_table_block(lines):
@@ -108,20 +109,8 @@ def extract_info(s: str):
 
 
 def parse_analyze_result(md_text: str) -> dict:
-    """
-    从 VLM 的结构化 markdown 输出里提取可入库的字段。
-
-    只依赖提示词里固定的「- 键：值」行;措辞若变化,最多让单个键提取不到(返回 None),
-    不会抛异常。兼容中文/英文冒号。
-
-    返回:
-        {'is_real': bool|None,
-         'analysis_confidence': '高'|'中'|'低'|None,
-         'severity': '低'|'中'|'高'|None,
-         'suggestion': str|None}
-    """
-    result = {'is_real': None, 'analysis_confidence': None,
-              'severity': None, 'suggestion': None}
+    """从 VLM 输出提取入库字段：判定、置信度、严重等级。"""
+    result = {'is_real': None, 'analysis_confidence': None, 'severity': None}
     if not md_text or not isinstance(md_text, str):
         return result
 
@@ -138,18 +127,40 @@ def parse_analyze_result(md_text: str) -> dict:
             result['is_real'] = True
 
     # analysis_confidence ← "- 置信度：高 / 中 / 低"
-    m = re.search(r'置信度\s*\**\s*[：:]\s*(高|中|低)', md_text)
+    m = re.search(r'置信度[ \t]*\**[ \t]*[：:][ \t]*\**[ \t]*(高|中|低)', md_text)
     if m:
         result['analysis_confidence'] = m.group(1)
 
-    # severity ← "- 严重等级：低 / 中 / 高"
-    m = re.search(r'严重等级\s*\**\s*[：:]\s*(低|中|高)', md_text)
-    if m:
-        result['severity'] = m.group(1)
-
-    # suggestion ← "- 处置建议：……"
-    m = re.search(r'处置建议\s*\**\s*[：:]\s*(.+)', md_text)
-    if m:
-        result['suggestion'] = _clean(m.group(1))
+    # 优先读取最终的严重等级，兼容旧裂缝、渣土和垃圾模板的风险等级。
+    legacy_levels = {'轻微': '低', '需关注': '中', '高危': '高', '极高危': '高', '极高': '高', '紧急': '高'}
+    for label in ('严重等级', '风险等级'):
+        match = re.search(
+            rf'{label}[ \t]*\**[ \t]*[：:][ \t]*\**[ \t]*'
+            r'(极高危|极高|高危|需关注|轻微|紧急|低|中|高)\**'
+            r'(?=[ \t]*(?:\r?$|[，,。；;：:、（(]))',
+            md_text, flags=re.MULTILINE,
+        )
+        if match:
+            level = match.group(1)
+            result['severity'] = legacy_levels.get(level, level)
+            break
 
     return result
+
+
+def extract_analysis_summary(md_text: Optional[str]) -> Optional[str]:
+    """读取新输出的摘要，旧事件从原文提取已有的事实描述。"""
+    if not md_text:
+        return None
+
+    for label in ('摘要', '核心风险点', '影响程度', '主要风险', '依据'):
+        values = re.findall(
+            rf'^[ \t]*(?:[-*][ \t]+)?\**{label}\**[ \t]*[：:][ \t]*(.+)$',
+            md_text, flags=re.MULTILINE,
+        )
+        # 旧车辆模板有两处依据，后一处描述的是车辆状态和风险。
+        if values:
+            summary = values[-1].strip().strip('*').strip()
+            if summary:
+                return summary
+    return None

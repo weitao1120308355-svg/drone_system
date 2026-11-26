@@ -22,7 +22,7 @@ def update_event_analysis(session_id: str,
     把 VLM 分析结果回填到对应的事件行(UPDATE)。
 
     定位: session_id + trigger_id + category,取最新一条(id 最大)。
-    fields: 只更新传入的键(如 is_real / severity / suggestion / analyze_result),
+    fields: 只更新传入的键(如 is_real / severity / analyze_result),
             值为 None 也照写(表示"分析后确认无此项")。
 
     返回: True=更新到行; False=没找到对应事件(不报错,只记日志)。

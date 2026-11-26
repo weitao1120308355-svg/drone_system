@@ -1,7 +1,7 @@
 ﻿// ============ ③ 事件 Events：筛选 + 列表（详情抽屉走共享 event.js） ============
 import { api, imgUrl } from '../api.js';
-import { esc, sevBadge, realBadge, catBadge, fmtTime, closeDrawer, empty, errBox } from '../ui.js';
-import { openEventDetail } from '../event.js';
+import { esc, fmtTime, closeDrawer, empty, errBox } from '../ui.js';
+import { eventListTags, eventSummary, openEventDetail } from '../event.js';
 
 let ALL = [];
 // 默认时间范围：一个月前 → 今天
@@ -27,7 +27,7 @@ export const skeleton = `
   </select></label>
   <label class="fld">开始日期<input class="input" type="date" id="ev-from"></label>
   <label class="fld">结束日期<input class="input" type="date" id="ev-to"></label>
-  <div class="fld search">关键词<input class="input" id="ev-kw" placeholder="会话 / 建议 / 属性…"></div>
+  <div class="fld search">关键词<input class="input" id="ev-kw" placeholder="会话 / 摘要 / 属性…"></div>
   <div class="btn-group"><button class="btn sm" id="ev-reset">重置</button></div>
 </div>
 <div class="ev-meta"><span id="ev-count">—</span></div>
@@ -71,7 +71,7 @@ function match(e){
   if (state.from && new Date(e.timestamp) < new Date(state.from + 'T00:00:00')) return false;
   if (state.to && new Date(e.timestamp) > new Date(state.to + 'T23:59:59')) return false;
   if (state.kw){
-    const hay = [e.session_id, e.suggestion, e.analyze_result, JSON.stringify(e.attributes||{}), e.category].join(' ').toLowerCase();
+    const hay = [e.session_id, e.summary, e.analyze_result, JSON.stringify(e.attributes||{}), e.category].join(' ').toLowerCase();
     if (!hay.includes(state.kw.toLowerCase())) return false;
   }
   return true;
@@ -83,18 +83,19 @@ function refresh(el){
   const box = el.querySelector('#ev-tbl');
   if (!list.length){ box.innerHTML = empty('没有匹配的事件'); return; }
   box.innerHTML = `<table class="tbl"><thead><tr>
-    <th style="width:70px">图</th><th>时间</th><th>类别</th><th>严重度</th><th>置信</th><th>判定</th><th>定位</th><th>建议 / 摘要</th>
+    <th style="width:70px">图</th><th>时间</th><th>类别</th><th>严重度</th><th>置信</th><th>判定</th><th>摘要</th>
   </tr></thead><tbody>` + list.map(e => {
-    const sug = (e.suggestion || '').slice(0, 40);
+    const summary = eventSummary(e);
+    const summaryText = esc(summary.text);
+    const { category, severity, confidence, judgment } = eventListTags(e);
     return `<tr data-id="${e.id}">
       <td>${e.image_path ? `<img class="thumb" src="${imgUrl(e.image_path)}" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="muted">—</span>'}</td>
       <td class="mono" style="white-space:nowrap">${fmtTime(e.timestamp)}</td>
-      <td>${catBadge(e.category)}</td>
-      <td>${e.severity ? sevBadge(e.severity) : '<span class="muted">—</span>'}</td>
-      <td>${e.analysis_confidence ? `<span class="tag">${esc(e.analysis_confidence)}</span>` : '<span class="muted">—</span>'}</td>
-      <td>${realBadge(e.is_real)}</td>
-      <td>${e.lat!=null ? `<span class="tag">${(+e.lat).toFixed(4)}, ${(+e.lon).toFixed(4)}</span>` : '<span class="muted">—</span>'}</td>
-      <td class="cell-ellipsis" title="${esc(e.suggestion||'')}">${sug ? esc(sug) : '<span class="muted">未分析</span>'}</td>
+      <td>${category}</td>
+      <td>${severity || '<span class="muted">—</span>'}</td>
+      <td>${confidence || '<span class="muted">—</span>'}</td>
+      <td>${judgment}</td>
+      <td class="cell-ellipsis${summary.missing ? ' muted' : ''}" title="${summaryText}">${summaryText}</td>
     </tr>`;
   }).join('') + `</tbody></table>`;
   box.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => openEventDetail(ALL.find(x => x.id == tr.dataset.id)));

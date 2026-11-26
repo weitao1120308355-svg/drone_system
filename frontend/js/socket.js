@@ -3,6 +3,7 @@
 const handlers = { frame: [], state: [], version: [], started: [], event: [] };
 let socket = null;
 let lastVersion = null;
+let preparedStream = null;
 
 //执行具体数组中注册的回调函数
 function fire(type, ...args){
@@ -13,16 +14,31 @@ export function getSocket(){
   if (socket) return socket;
   socket = io();   // 同源；前端独立部署时改 io('http://后端地址')
   socket.on('connect', () => fire('state', 'online'));
-  socket.on('disconnect', () => fire('state', 'offline'));
+  socket.on('disconnect', () => {
+    preparedStream = null;
+    fire('state', 'offline');
+  });
   socket.on('connection_status', (d) => { if (d && d.code_info) { lastVersion = d.code_info; fire('version', d.code_info); } });
   socket.on('new_frame', (d) => fire('frame', d));
-  socket.on('stream_prepared', () => fire('state', 'streaming'));
+  socket.on('stream_prepared', (data) => {
+    preparedStream = data;
+    fire('state', 'streaming', data);
+  });
   socket.on('stream_started', (d) => fire('started', (d && d.client_id) || null));
   socket.on('event_created', (d) => fire('event', d || {}));
   socket.on('analysis_done', (d) => fire('event', d || {}));   // 分析完成 → 与 event_created 同走「该刷新 feed」通道
-  socket.on('stream_stopping', () => fire('state', 'stopping'));
-  socket.on('video_finished', () => fire('state', 'stopped'));
-  socket.on('stream_error', (e) => fire('state', 'error', e));
+  socket.on('stream_stopping', () => {
+    preparedStream = null;
+    fire('state', 'stopping');
+  });
+  socket.on('video_finished', () => {
+    preparedStream = null;
+    fire('state', 'stopped');
+  });
+  socket.on('stream_error', (e) => {
+    preparedStream = null;
+    fire('state', 'error', e);
+  });
   return socket;
 }
 
@@ -38,6 +54,7 @@ export const onEvent   = (cb) => handlers.event.push(cb);
 export const offEvent  = (cb) => { const i = handlers.event.indexOf(cb); if (i>=0) handlers.event.splice(i,1); };
 
 export function startStream(payload){ getSocket().emit('start_stream', payload); }
-export function stopStream(){ getSocket().emit('stop_stream', { jobId: 'RES2' }); }
+export function stopStream(){ preparedStream = null; getSocket().emit('stop_stream', { jobId: 'RES2' }); }
 export function isConnected(){ return !!socket && socket.connected; }
 export function lastSeenVersion(){ return lastVersion; }
+export function currentPreparedStream(){ return preparedStream; }

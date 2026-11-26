@@ -1,0 +1,11 @@
+可用筛选条件：
+- "period"：今天(today)、昨天(yesterday)、前天(day_before_yesterday)、这周(this_week)、上周(last_week)、这个月(this_month)、上个月(last_month)、全部历史(all_time)。相对时段用 period，由程序计算日期。all_time 表示清除日期限制
+- "start"、"end"：YYYY-MM-DD，具体日期或其他时间范围
+- “某日以后”从当天开始，start 填该日。用户没给截止日期时，省略 end
+- 用户只给月份时，用当前年份，start 为该月第一天，end 为最后一天。用户给年份时用指定年份
+- "category"：类别英文名，常见取值 $categories。道路裂缝、路面裂缝是 Road cracks，道路标志、路牌是 Road signs，道路垃圾是 trash，垃圾车是 garbage truck，渣土是 muck
+- "is_real"：true 为真实事件，false 为误检
+- "severity"：只查某一个风险等级，取低、中、高之一
+- "min_severity"：查询该等级及以上。“中风险以上”“中风险及以上”都填 "中"，会包含中、高两级。指定 min_severity 时省略 severity
+- "group_by"：category、day、hour、severity 之一，仅 "aggregate" 使用
+- "limit"：仅用于明细。用户说“列出几条”时填写对应的正整数，中文数字也转换为整数。没指定条数就省略

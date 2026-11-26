@@ -2,6 +2,25 @@
 import { imgUrl, api } from './api.js';
 import { esc, sevBadge, realBadge, catBadge, fmtTime, md, openDrawer } from './ui.js';
 
+// 总览和事件管理使用同一套入库事件标签，空字段由各自的布局处理。
+export function eventListTags(event){
+  const confidence = event.analysis_confidence;
+  return {
+    category: catBadge(event.category || '未知'),
+    severity: event.severity ? sevBadge(event.severity) : '',
+    confidence: confidence ? `<span class="tag" title="分析置信度">${esc(confidence)}</span>` : '',
+    judgment: realBadge(event.is_real),
+  };
+}
+
+export function eventSummary(event){
+  const summary = event.summary?.trim();
+  return {
+    text: summary || (event.analyze_result ? '无摘要' : '未分析'),
+    missing: !summary,
+  };
+}
+
 // 列表徽章：类别 + 严重度(有才显示) + 状态。
 // 有分析结果(analyzed)但未结构化判定 → 显示"已分析"；无结果 → "未分析"。不再出现孤立 "—"
 export function eventBadges(e, analyzed = false){
@@ -13,9 +32,27 @@ export function eventBadges(e, analyzed = false){
   return h;
 }
 
-// 完整事件详情抽屉（数据来自 /api/events：类别/尺寸/位置/速度/建议/LLM分析）
+function renderEventFrames(session, folder){
+  const directory = `/snapshots/${encodeURIComponent(session)}/${encodeURIComponent(folder)}`;
+  const images = [1, 2, 3, 4].map(number => {
+    const src = `${directory}/${number}.jpg`;
+    return `<a href="${src}" target="_blank" rel="noopener" aria-label="查看第 ${number} 张原图">
+      <img class="hero-img" src="${src}" alt="第 ${number} 张截图" onerror="this.parentElement.hidden = true">
+    </a>`;
+  });
+  return `<div class="event-frames" role="group" aria-label="事件截图">${images.join('')}</div>`;
+}
+
+// 完整事件详情抽屉（数据来自 /api/events）
 export function openEventDetail(e){
   if (!e) return;
+  const location = parseSessionFolder(e.image_path);
+  let images = '';
+  if (location){
+    images = renderEventFrames(location.session, location.folder);
+  } else if (e.image_path){
+    images = `<img class="hero-img" src="${esc(imgUrl(e.image_path))}" alt="事件截图" onerror="this.style.display='none'">`;
+  }
   const a = e.attributes || {};
   const pulled = new Set(['box_w', 'box_h', 'velocity']);
   const kv = [
@@ -34,35 +71,33 @@ export function openEventDetail(e){
     `<span class="tag"><span class="k">${esc(k)}</span><span class="v">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</span></span>`).join('') : '';
 
   const body = `
-    ${e.image_path ? `<img class="hero-img" src="${imgUrl(e.image_path)}" onerror="this.style.display='none'">` : ''}
+    ${images}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${eventBadges(e)}</div>
     <div class="kv" style="margin-top:14px">${kv.map(([k, v]) =>
       `<div><div class="k">${esc(k)}</div><div class="v" style="font-size:${k === '会话' || k === '位置' ? '12px' : '13px'}">${v}</div></div>`).join('')}</div>
     ${restChips ? `<div class="card-title" style="margin-top:16px"><span class="dot"></span>其他属性</div><div class="attr-chips">${restChips}</div>` : ''}
-    ${e.suggestion ? `<div class="card-title" style="margin-top:16px"><span class="dot"></span>处置建议</div><div class="md"><p>${esc(e.suggestion)}</p></div>` : ''}
     <div class="card-title" style="margin-top:16px"><span class="dot"></span>VLM 分析</div>
     ${e.analyze_result
       ? `<div class="md">${md(e.analyze_result)}</div>`
-      : `<div id="vlm-slot" class="note">加载中…</div>`}
+      : location ? `<div id="vlm-slot" class="note">加载中…</div>` : `<div class="note">该事件尚未 VLM 分析</div>`}
   `;
   openDrawer({ title: `<span class="mono" style="font-size:13px">#${e.id}</span> 事件详情`, body });
-  if (!e.analyze_result) fillVlmSlot(e);
+  if (!e.analyze_result && location){
+    fillVlmSlotBy(location.session, location.folder, '该事件尚未 VLM 分析（仅检测阶段记录）');
+  }
 }
 
-// 库里没有分析结果 → 取 analyze_results.md（文件是分析结果的真正来源）补进抽屉
 function parseSessionFolder(image_path){
   const m = String(image_path || '').replace(/\\/g, '/').match(/^snapshots\/([^/]+)\/(.+?)\/\d+\.jpg$/);
   return m ? { session: m[1], folder: m[2] } : null;
 }
-async function fillVlmSlot(e){
-  const t = parseSessionFolder(e.image_path);
-  if (!t || !document.getElementById('vlm-slot')) return;
-  fillVlmSlotBy(t.session, t.folder, '该事件尚未 VLM 分析（仅检测阶段记录）');
-}
+
+// 库里没有分析结果 → 取 analyze_results.md 补进抽屉
 async function fillVlmSlotBy(session, folder, fallbackMsg){
-  const html = await fetchAnalysis(session, folder);
   const slot = document.getElementById('vlm-slot');
   if (!slot) return;
+  const html = await fetchAnalysis(session, folder);
+  if (!slot.isConnected) return;
   slot.outerHTML = html ? `<div class="md">${html}</div>` : `<div class="note">${esc(fallbackMsg || '未加载到分析内容')}</div>`;
 }
 async function fetchAnalysis(session, folder){
@@ -83,7 +118,7 @@ export function findEventByFolder(events, folder){
 export function openBasicEventDetail({ session, folder, has_analyze }){
   const cat = folder ? folder.split('-').pop() : '未知';
   const body = `
-    <img class="hero-img" src="/snapshots/${esc(session)}/${esc(folder)}/1.jpg" onerror="this.style.display='none'">
+    ${renderEventFrames(session, folder)}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${catBadge(cat)}</div>
     <div class="kv" style="margin-top:14px">
       <div><div class="k">会话</div><div class="v" style="font-size:12px">${esc(session)}</div></div>
