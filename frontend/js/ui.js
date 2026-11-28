@@ -11,11 +11,10 @@ export function fmtTime(iso){
 }
 export function fmtShort(iso){ return fmtTime(iso); }   // 全量统一格式后与 fmtTime 相同，保留别名兼容旧调用
 
-// 事件文件夹名里的时间：itemsID_1083-2026-11-06_09-47-38-405260-car → 2026-11-06_09-47-38
-// （末尾 405260 是微秒，仅用于保证同一秒内两个事件文件夹名不撞，不参与显示）
+// 从事件文件夹取到微秒的时间，供排序和区分同秒启动的两次巡检。
 export function folderStamp(folder){
-  const m = String(folder || '').match(/itemsID_\d+-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})/);
-  return m ? m[1] : '';
+  const m = String(folder || '').match(/^itemsID_\d+-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:-(\d{6}))?/);
+  return m ? `${m[1]}-${m[2] || '000000'}` : '';
 }
 export function fmtFolderTime(stamp){
   const m = String(stamp || '').match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);

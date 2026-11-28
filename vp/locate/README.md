@@ -49,7 +49,8 @@ mock = MockDroneTelemetry(
 install(stream_service, client_id, mock)
 ```
 
-- 收到真机遥测（socketio `drone_info`）时自动停掉 mock 逐帧刷新，真机数据优先
+- Socket.IO `drone_info` 收到有效的 `lat` 和 `lon` 后停止本轮模拟，使用真机位置
+- 真机位置和模拟位置通过 `drone_position` 推送到当前巡检连接，实时巡检地图用它跟随无人机
 - `mock.apply(stream_service, client_id)` 保留为一次性注入（不逐帧刷新）
 - 环境变量一键注入：`VP_MOCK_TELEMETRY` = JSON 文件路径或内联 JSON
   （参数见 `mock_example.json`），起流时自动 install

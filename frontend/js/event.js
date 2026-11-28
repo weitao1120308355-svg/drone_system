@@ -111,7 +111,7 @@ async function fetchAnalysis(session, folder){
 // 用 /api/events 按 folder 匹配完整事件（实时 feed 的事件是目录形状，用它补全结构化字段）
 export function findEventByFolder(events, folder){
   if (!events || !folder) return null;
-  return events.find(x => (x.image_path || '').includes(folder)) || null;
+  return events.find(event => event.image_path?.split(/[\\/]/).at(-2) === folder) || null;
 }
 
 // 兜底详情：目录形状（会话/目录/图/是否已分析），用于结构化数据还没落库的刚触发事件

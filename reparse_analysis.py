@@ -9,7 +9,7 @@
 """
 import os
 
-from vp.llm.markdown import extract_info, parse_analyze_result
+from vp.llm.markdown import parse_analyze_result
 from vp.db.repo import update_event_analysis
 
 
@@ -32,11 +32,6 @@ def main():
                 skipped += 1
                 continue
 
-            item_id, class_name = extract_info(folder)
-            if class_name is None:
-                skipped += 1
-                continue
-
             with open(md_path, 'r', encoding='utf-8') as f:
                 text = f.read()
 
@@ -44,8 +39,7 @@ def main():
             fields = dict(parsed)
             fields['analyze_result'] = text or None
 
-            if update_event_analysis(session_id=sid, trigger_id=item_id,
-                                     category=class_name, **fields):
+            if update_event_analysis(session_id=sid, event_folder=folder, **fields):
                 fixed += 1
             else:
                 skipped += 1  # 库里没有对应行（事件入库失败过）

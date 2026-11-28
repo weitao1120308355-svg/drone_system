@@ -44,8 +44,11 @@ async function _askStream(question, onFrame, signal){
 }
 
 export const api = {
-  // 结构化事件（最近 200 条，含类别、严重度、判定、摘要和分析原文）
-  getEvents: () => _req('/api/events').then(d => d.events),
+  // 结构化事件，可按巡检连接筛选，最多返回最近 200 条。
+  getEvents: (sessionId) => {
+    const path = sessionId ? '/api/events?session_id=' + encodeURIComponent(sessionId) : '/api/events';
+    return _req(path).then(d => d.events);
+  },
   getEventSummary: () => _req('/api/events/summary'),
   getEvent: (id) => _req('/api/events/' + encodeURIComponent(id)).then(d => d.event),
   // 会话列表（目录级，全量，含 event_count）

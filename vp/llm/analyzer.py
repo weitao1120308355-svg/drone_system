@@ -6,12 +6,11 @@ import base64
 import gc
 import os
 import queue
-import re
 import threading
 import time
 from io import BytesIO
 
-from vp.llm.markdown import extract_info, parse_analyze_result
+from vp.llm.markdown import event_folder_order, extract_info, parse_analyze_result
 from vp.logging_config import setup_logger
 logger = setup_logger()
 
@@ -156,20 +155,10 @@ class LLM_Analyzer:
 
         return result.content if hasattr(result, 'content') else str(result)
 
-    @staticmethod
-    def _folder_stamp(name):
-        """从事件文件夹名提取时间部分，如 itemsID_1083-2026-11-05_17-55-04-541177-car → 2026-11-05_17-55-04
-        该串零填充定长 → 字典序 == 时间序，可直接用于排序。"""
-        m = re.search(r'itemsID_\d+-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})', str(name))
-        return m.group(1) if m else ''
-
     def get_client_analyze(self, client_id):
-        """
-        获取 client 的所有 event 分析（最新事件优先）
-        """
+        """按与实时列表相同的顺序分析已入库的待分析事件。"""
         event_list = self.get_evenlist(client_id)
-        # 按事件时间倒序：先分析最新的事件（原来 os.scandir 顺序是任意的）
-        event_list = sorted(event_list, key=lambda en: self._folder_stamp(en.name), reverse=True)
+        event_list = sorted(event_list, key=lambda event_dir: event_folder_order(event_dir.name), reverse=True)
 
         history_list = []
 
@@ -183,7 +172,8 @@ class LLM_Analyzer:
         #事件推理完成之后计算推理事件和分均速度
         logger.info(f"事件总数:{self.events_num}")
         logger.info(f"推理总时长:{self.total_infer_time} s")
-        logger.info(f"分均推理速度:{self.events_num/self.total_infer_time*60}/min")
+        if self.total_infer_time > 0:
+            logger.info(f"分均推理速度:{self.events_num/self.total_infer_time*60}/min")
         
 
 
@@ -219,11 +209,12 @@ class LLM_Analyzer:
 
         # 2. 初始化存储容器
         image_list = []
+        merged_images = []
         txt_file_path = None
         txt_content = None
 
         # 3. 遍历目录下所有文件（非递归，仅当前层级）
-        for filename in os.listdir(event_dir):
+        for filename in sorted(os.listdir(event_dir)):
             file_path = os.path.join(event_dir, filename)
 
             # 跳过子目录，仅处理文件
@@ -232,20 +223,10 @@ class LLM_Analyzer:
 
             # 4. 筛选 JPG 图片（支持大小写，如.JPG/.jPg）
             if filename.lower().endswith(".jpg"):
-
-                # 首先判断图片分析模式（合并模式）
-                if self.img_mode == "merge":
-                    if filename.lower().startswith("merge"):
-                        image_list.append(file_path)  # 存储绝对路径
-                    else:
-                        continue
-
-                # 子图模式
+                if filename.lower().startswith("merge"):
+                    merged_images.append(file_path)
                 else:
-                    if filename.lower().startswith("merge"):
-                        continue
-                    else:
-                        image_list.append(file_path)  # 存储绝对路径
+                    image_list.append(file_path)
 
             # 5. 定位检测信息 TXT 文件（必须同时满足：以 itemsID_ 开头 且 以 .txt 结尾）
             elif (filename.lower().startswith("itemsid") and
@@ -264,7 +245,9 @@ class LLM_Analyzer:
         else:
             txt_content = None  # 无 TXT 时返回 None
 
-        return (image_list, txt_content)
+        if self.img_mode == 'merge' and merged_images:
+            image_list = merged_images
+        return image_list, txt_content
 
     def get_one_event_analyze(self, event_dir, client_id=None):
         """
@@ -293,10 +276,16 @@ class LLM_Analyzer:
 
         # 获取路径下的图片路径和目标信息(文本)
         img_list, items_info = self.get_event_assets(event_dir)
-
-        logger.debug(img_list)
+        if not img_list:
+            logger.warning("未找到事件截图，跳过分析: %s", event_name)
+            return None
 
         final_prompt = prompt + (items_info if items_info else "") + prompt_template
+        has_merge = os.path.basename(img_list[0]).lower().startswith('merge')
+        if not has_merge and len(img_list) < 4:
+            final_prompt += f"\n本次实际提供 {len(img_list)} 张截图，请只根据已提供的画面判断。\n"
+
+        logger.debug(img_list)
 
         # 保存分析结果的路径
         result_path = os.path.join(event_dir, 'analyze_results.md')
@@ -304,45 +293,19 @@ class LLM_Analyzer:
         # 传入 write_to_file 参数，边生成边写入文件
         analyze_results = self.infer(final_prompt, img_list, write_to_file=result_path)
 
-        # VLM 分析完成 → 回填数据库(失败不影响已入库的 YOLO 字段,也不影响返回)
-        self._backfill_to_db(event_dir, item_id, class_name, analyze_results, client_id=client_id)
-
-        # VLM 分析完成 → 推给前端,feed 的「已分析」徽章即时刷新
-        # (即使回填失败也推:md 已落盘,前端「已分析」判定以 md 为准)
         cid = client_id or os.path.basename(os.path.dirname(os.path.normpath(str(event_dir))))
-        self._emit_analysis_done(cid, event_name)
+        if analyze_results and analyze_results.strip():
+            if self._backfill_to_db(cid, event_name, analyze_results):
+                self._emit_analysis_done(cid, event_name)
 
         return analyze_results
 
-    def _backfill_to_db(self, event_dir, item_id, class_name, analyze_results, client_id=None):
-        """
-        VLM 分析完成后,把结果回填到 events 表。
-        client_id 优先用上游传入的值(get_client_analyze 手里就有,最可靠);
-        未传入时才回退为从事件目录 snapshots/<client_id>/<event_name> 反推(兜底)。
-        任何失败都只记日志、不抛出 —— 分析结果已写入 analyze_results.md,YOLO 字段不受影响。
-        """
-        try:
-            from vp.db.repo import update_event_analysis  # 延迟导入,避免启动期循环依赖
+    def _backfill_to_db(self, client_id, event_name, analyze_results):
+        """按事件目录回填数据库，返回是否写入成功。"""
+        from vp.db.repo import update_event_analysis
 
-            if not client_id:
-                # 兜底:上游没给 client_id 时,才从事件目录路径反推
-                client_id = os.path.basename(os.path.dirname(os.path.normpath(str(event_dir))))
-            if not client_id:
-                logger.warning("[DB] VLM回填跳过: 无法确定 client_id event_dir=%s", event_dir)
-                return
-
-            parsed = parse_analyze_result(analyze_results)
-            fields = dict(parsed)
-            fields['analyze_result'] = analyze_results if analyze_results else None
-
-            update_event_analysis(
-                session_id=client_id,
-                trigger_id=item_id,
-                category=class_name,
-                **fields,
-            )
-        except Exception as e:
-            logger.error("[DB] VLM回填异常 event_dir=%s: %s", event_dir, e)
+        fields = parse_analyze_result(analyze_results)
+        return update_event_analysis(client_id, event_name, analyze_result=analyze_results, **fields)
 
     def _emit_analysis_done(self, client_id, event_name):
         """分析完成后推送给对应客户端（room=client_id），前端 feed 立即刷新。
@@ -359,24 +322,18 @@ class LLM_Analyzer:
             logger.debug("[emit] analysis_done 推送失败: %s", ex)
 
     def get_evenlist(self, client_id):
-        """
-        获取当前客户 id 的事件列表，以路径形式返回
-        """
-        target_path = os.path.join(self.base_dir, client_id)
-        return self.get_direct_folders(target_path)
+        """只读取有数据库记录且尚未分析的事件目录。"""
+        from vp.db.repo import pending_event_folders
 
-    def get_direct_folders(self, target_path):
-        """
-        统计目标路径下直接子文件夹的个数（非递归）
-        参数: target_path - 目标路径字符串
-        返回: 文件路径列表
-        """
-        dir_path_list = []
-        with os.scandir(target_path) as entries:  # 自动关闭资源
-            for entry in entries:
-                if entry.is_dir():  # 仅判断直接子项是否为文件夹
-                    dir_path_list.append(entry)
-        return dir_path_list
+        pending = pending_event_folders(client_id)
+        if not pending:
+            return []
+        target_path = os.path.join(self.base_dir, client_id)
+        try:
+            with os.scandir(target_path) as entries:
+                return [entry for entry in entries if entry.name in pending and entry.is_dir()]
+        except FileNotFoundError:
+            return []
 
     def get_conclusion(self, cur_histoy, write_to_file=None):
         """

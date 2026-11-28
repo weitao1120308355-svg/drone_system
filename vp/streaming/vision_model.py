@@ -275,6 +275,7 @@ class VisionModel:
             video_height=self.video_height,
             client_id=client_id,
             enable=snapshot_enable,
+            socketio=getattr(self.stream_service, '_socketio', None),
         )
 
         self.world_xyt_history = defaultdict(list)

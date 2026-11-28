@@ -10,6 +10,7 @@ from sqlalchemy import func
 
 from vp.llm import simple_markdown
 from vp.llm.markdown import extract_analysis_summary, parse_analyze_result
+from vp.locate.telemetry import inspection_started_at
 from vp.logging_config import setup_logger
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -21,6 +22,7 @@ logger = setup_logger()
 # 全局占位符，由 register() 填充
 _app = None
 _socketio = None
+_INSPECTION_START_FILE = '.started_at'
 
 
 def _event_payload(event):
@@ -38,6 +40,10 @@ def _event_payload(event):
         'is_real': event.is_real,
         'analysis_confidence': event.analysis_confidence,
         'severity': severity,
+        'lat': event.lat,
+        'lon': event.lon,
+        'alt_m': event.alt_m,
+        'h_acc_m': event.h_acc_m,
         'summary': extract_analysis_summary(event.analyze_result),
         'attributes': event.attributes or {},
         'image_path': event.image_path,
@@ -90,6 +96,10 @@ def register(app, socketio):
                 continue
 
             has_conclusion = os.path.exists(os.path.join(session_path, 'conclusion.md'))
+            try:
+                started_at = (Path(session_path) / _INSPECTION_START_FILE).read_text(encoding='ascii').strip()
+            except OSError:
+                started_at = None
 
             events = []
             for item_name in os.listdir(session_path):
@@ -115,6 +125,7 @@ def register(app, socketio):
                 'event_count': len(events),
                 'has_conclusion': has_conclusion,
                 'mtime': os.path.getmtime(session_path),
+                'started_at': started_at,
                 'events': events,
             })
 
@@ -174,7 +185,11 @@ def register(app, socketio):
 
         db = SessionLocal()
         try:
-            rows = db.query(Event).order_by(Event.timestamp.desc()).limit(200).all()
+            query = db.query(Event)
+            session_id = request.args.get('session_id')
+            if session_id:
+                query = query.filter(Event.session_id == session_id)
+            rows = query.order_by(Event.timestamp.desc()).limit(200).all()
             return jsonify({'events': [_event_payload(event) for event in rows]})
         except Exception as ex:
             logger.error("api_get_events 查询失败: %s", ex)
@@ -283,8 +298,19 @@ def register(app, socketio):
     @socketio.on('start_stream')
     def handle_start_stream(data):
         client_id = request.sid
+        previous_stream = stream_service.active_streams.get(client_id)
         stream_service.handle_start_stream(data, client_id)
-        socketio.emit('stream_started', {'client_id': client_id}, room = client_id)
+        stream = stream_service.active_streams.get(client_id)
+        if stream is not None and stream is not previous_stream:
+            # 与事件目录使用同一台服务器的本地时间和微秒格式。
+            started_at = inspection_started_at(stream['start_time'])
+            session_path = Path('snapshots') / client_id
+            try:
+                session_path.mkdir(parents=True, exist_ok=True)
+                (session_path / _INSPECTION_START_FILE).write_text(started_at, encoding='ascii')
+            except OSError as exc:
+                logger.warning('无法保存巡检开始时间 %s: %s', client_id, exc)
+            socketio.emit('stream_started', {'client_id': client_id, 'started_at': started_at}, room=client_id)
 
     @socketio.on('stop_stream')
     def handle_stop_stream(data):

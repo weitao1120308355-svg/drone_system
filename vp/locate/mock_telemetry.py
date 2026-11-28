@@ -13,8 +13,7 @@
 
 import math
 import os
-from typing import Optional
-
+from vp.locate.telemetry import MOCK_KEY, TELEMETRY_LOCK, emit_drone_position
 from vp.logging_config import setup_logger
 
 logger = setup_logger()
@@ -92,24 +91,24 @@ class MockDroneTelemetry:
 
 
 # ---------- 逐帧驱动（配合 vision_model 的帧循环） ----------
-# active_streams[client_id] 内注册 mock 对象的键；帧循环靠它找到 mock 并逐帧刷新
-MOCK_KEY = "_mock_telemetry"
-
-
 def install(stream_service, client_id: str, mock: "MockDroneTelemetry",
             t: float = 0.0) -> bool:
     """
     注入 t 时刻遥测并注册 mock 对象。
     注册后帧循环（vision_model.post_process_thread）每帧调 update_frame 按轨迹刷新
-    lat/lon；收到真机遥测时 service.drone_info() 会调 uninstall 停掉刷新。
+    lat/lon；收到有效真机坐标时停止模拟。
     """
     streams = getattr(stream_service, "active_streams", None)
     if not streams or client_id not in streams:
         logger.warning("[mock] active_streams 中没有 client_id=%s，无法注入遥测", client_id)
         return False
     info = mock.drone_info_at(t)
-    streams[client_id]["drone_info"] = info
-    streams[client_id][MOCK_KEY] = mock
+    with TELEMETRY_LOCK:
+        entry = streams.get(client_id)
+        if not entry or 'lat' in entry['drone_info']:
+            return False
+        entry['drone_info'] = info
+        entry[MOCK_KEY] = mock
     logger.info("[mock] 已注入模拟遥测（逐帧刷新）client=%s lat=%.6f lon=%.6f "
                 "heading=%.1f pitch=%.1f speed=%.1fm/s",
                 client_id, info["lat"], info["lon"],
@@ -128,19 +127,16 @@ def update_frame(stream_service, client_id: str, frame_idx: int) -> bool:
     if mock is None:
         return False
     info = mock.drone_info_frame(frame_idx)
-    entry["drone_info"] = info
+    with TELEMETRY_LOCK:
+        if streams.get(client_id) is not entry or entry.get(MOCK_KEY) is not mock:
+            return False
+        entry['drone_info'] = info
+        # 独立模拟脚本也能调用 update_frame，只有真实巡检流需要对外推送位置。
+        if 'start_time' in entry and 'stop_event' in entry:
+            emit_drone_position(stream_service, client_id, entry, (info['lat'], info['lon']), simulated=True)
     logger.debug("[mock] 逐帧遥测 client=%s t=%.2fs lat=%.6f lon=%.6f",
                  client_id, frame_idx / mock.fps, info["lat"], info["lon"])
     return True
-
-
-def uninstall(stream_service, client_id: str) -> None:
-    """清除 mock 注册（真机遥测到达时调用，真机数据优先）。"""
-    streams = getattr(stream_service, "active_streams", None)
-    entry = streams.get(client_id) if streams else None
-    if entry and MOCK_KEY in entry:
-        del entry[MOCK_KEY]
-        logger.info("[mock] 收到真机遥测，停止逐帧刷新 client=%s", client_id)
 
 
 # ---------- 环境变量一键注入（服务进程内调用） ----------

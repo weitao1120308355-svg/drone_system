@@ -10,7 +10,7 @@ import time
 from collections import deque
 from datetime import datetime
 from queue import Queue
-from typing import List
+from typing import List, Optional
 
 import cv2
 import numpy as np
@@ -29,14 +29,15 @@ class SnapshotReasoner:
         video_height=1080,
         client_id="None",
         enable=True,
+        socketio=None,
     ):
         # LLM 未使能时不生成任何事件（不判断触发、不截图、不存 TXT）
         self.enable = bool(enable)
         self.client_id = client_id
+        self._socketio = socketio
         self.base_path = os.getcwd()
         self.save_dir = os.path.join(self.base_path, save_dir, self.client_id)
-        if not os.path.exists(self.save_dir):
-            os.makedirs(self.save_dir)
+        os.makedirs(self.save_dir, exist_ok=True)
         logger.info("[SnapshotReasoner] 初始化, save_dir=%s", self.save_dir)
         if not self.enable:
             logger.info("[SnapshotReasoner] LLM 未使能,事件截图功能已禁用（不生成任何事件）")
@@ -244,12 +245,14 @@ class SnapshotReasoner:
             item_id = item_info['id']
             event_type = item_info.get('event_type', 'unknown')
 
-            cur_time = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
+            triggered_at = datetime.now()
+            cur_time = triggered_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
             event_key = f"itemsID_{item_id}-{cur_time}"
             event_name = f"{event_key}-{item_info['class_name']}"  # 恢复原始格式，不拼 event_type
 
             self.active_events[event_key] = {
                 "event_name": event_name,
+                "timestamp": triggered_at,
                 "frame_counter": 0,
                 "save_count": 0,
                 "item_id": item_id,
@@ -269,13 +272,14 @@ class SnapshotReasoner:
         if not self.active_events:
             return
 
-        to_remove = []
-
         for event_key, state in list(self.active_events.items()):
             if state["frame_counter"] % self.interval_frames == 0:
-                state["save_count"] += 1
-
-                img_path = self._save_image(frame, state["event_name"], state["save_count"])
+                save_count = state["save_count"] + 1
+                img_path = self._save_image(frame, state["event_name"], save_count)
+                if img_path is None:
+                    state["frame_counter"] += 1
+                    continue
+                state["save_count"] = save_count
                 logger.debug("[%s] 截图成功 %s/%s → %s",
                              event_key, state['save_count'], self.capture_count, img_path)
 
@@ -292,23 +296,24 @@ class SnapshotReasoner:
                     state["txt_lines"].append(line)
 
                 if state["save_count"] >= self.capture_count:
-                    self._save_event_txt(event_key, state)
-                    self._record_event_to_db(event_key, state)   # ← 事件成型,写入数据库
-                    to_remove.append(event_key)
-                    logger.debug("[%s] 事件完成，已保存 %d 张图片 + 1 个 txt",
-                                 event_key, self.capture_count)
-
-                    if self.merge:
-                        self.merge_four_frames(frames=state["frame_list"],
-                                               event_name=state["event_name"])
+                    self._finish_event(event_key, state)
+                    self.active_events.pop(event_key, None)
                     continue
 
             state["frame_counter"] += 1
 
-        for key in to_remove:
-            self.active_events.pop(key, None)
+    def _finish_event(self, event_key: str, state: dict):
+        """保存已拿到的截图对应的检测信息，再登记事件供分析器读取。"""
+        self._save_event_txt(event_key, state)
+        if self.merge and len(state['frame_list']) == 4:
+            try:
+                self.merge_four_frames(frames=state['frame_list'], event_name=state['event_name'])
+            except cv2.error as error:
+                logger.warning("[%s] 合并截图失败，仍保留原始截图: %s", event_key, error)
+        self._record_event_to_db(event_key, state)
+        logger.debug("[%s] 事件收尾，已保存 %d 张截图", event_key, state['save_count'])
 
-    def _save_image(self, frame, event_name: str, save_count: int) -> str:
+    def _save_image(self, frame, event_name: str, save_count: int) -> Optional[str]:
         event_dir = os.path.join(self.save_dir, event_name)
         if not os.path.exists(event_dir):
             os.makedirs(event_dir)
@@ -320,8 +325,10 @@ class SnapshotReasoner:
         resized_frame = cv2.resize(frame, dim, interpolation=cv2.INTER_AREA)
 
         filename = os.path.join(event_dir, f"{save_count}.jpg")
-        cv2.imwrite(filename, resized_frame)
-        return filename
+        if cv2.imwrite(filename, resized_frame):
+            return filename
+        logger.warning("截图写入失败: %s", filename)
+        return None
 
     def merge_four_frames(
         self,
@@ -405,10 +412,8 @@ class SnapshotReasoner:
     def _emit_event_created(self, category, folder):
         """事件落库后推送给对应客户端（room=client_id），前端 feed 立即刷新。"""
         try:
-            from vp.streaming import stream_service
-            sio = getattr(stream_service, '_socketio', None)
-            if sio is not None:
-                sio.emit('event_created', {
+            if self._socketio is not None:
+                self._socketio.emit('event_created', {
                     'client_id': self.client_id,
                     'category': category,
                     'folder': folder,
@@ -443,6 +448,7 @@ class SnapshotReasoner:
         e = Event(
             session_id=self.client_id,
             trigger_id=str(item_id) if item_id is not None else None,
+            timestamp=state['timestamp'],
             category=category,
             det_confidence=det_conf,
             image_path=image_path,
@@ -475,7 +481,7 @@ class SnapshotReasoner:
 
     def enqueue_frame(self, items_info, items_info_txt_list, frame):
         """主线程调用的入队接口"""
-        if items_info is None or frame is None:
+        if items_info is None or frame is None or self._stop_event.is_set():
             return
         try:
             self.frame_queue.put((items_info, items_info_txt_list, frame))
@@ -486,22 +492,32 @@ class SnapshotReasoner:
         """子线程：持续从队列取出帧，执行截图逻辑"""
         logger.debug("[SnapshotReasoner] 子线程启动，等待帧数据...")
 
-        while not self._stop_event.is_set():
+        while True:
             try:
                 items_info, items_info_txt_list, frame = self.frame_queue.get(timeout=0.01)
+            except queue.Empty:
+                if self._stop_event.is_set():
+                    break
+                continue
+            try:
                 self.start_capture(items_info)
                 self.on_new_frame(frame, items_info_txt_list, items_info)
-                self.frame_queue.task_done()
-            except queue.Empty:
-                continue
             except Exception as e:
                 logger.error("[SnapshotReasoner] worker异常: %s", e)
                 break
+            finally:
+                self.frame_queue.task_done()
+
+        # 视频最后几帧可能不足以凑满四张，保留已实际写入的截图并登记事件。
+        for event_key, state in self.active_events.items():
+            if state['save_count']:
+                self._finish_event(event_key, state)
+        self.active_events.clear()
 
         logger.info("[SnapshotReasoner] 子线程已安全退出")
 
     def stop(self):
         self._stop_event.set()
         if self.saver_thread.is_alive():
-            self.saver_thread.join(timeout=2.0)
+            self.saver_thread.join()
         logger.info("[SnapshotReasoner] 异步保存线程已停止")

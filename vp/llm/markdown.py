@@ -108,6 +108,14 @@ def extract_info(s: str):
     return None, None
 
 
+def event_folder_order(name: str) -> tuple[str, str]:
+    """提取微秒级触发时间。同一时刻以完整目录名作为排序依据。"""
+    match = re.match(r'^itemsID_\d+-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:-(\d{6}))?', name)
+    if not match:
+        return '', name
+    return f'{match[1]}-{match[2] or "000000"}', name
+
+
 def parse_analyze_result(md_text: str) -> dict:
     """从 VLM 输出提取入库字段：判定、置信度、严重等级。"""
     result = {'is_real': None, 'analysis_confidence': None, 'severity': None}

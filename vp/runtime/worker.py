@@ -15,6 +15,8 @@ import queue
 import threading
 import time
 
+from vp.locate.mock_telemetry import apply_mock_from_env
+from vp.locate.telemetry import apply_real_telemetry
 from vp.logging_config import setup_logger
 
 logger = setup_logger()
@@ -133,7 +135,7 @@ def register_stream(service, params):
         'stop_event': threading.Event(),
         'threads': [],
         'rtsp_url': params['rtsp_url'],
-        'start_time': time.time(),
+        'start_time': params.get('start_time', time.time()),
         'drone_info': dict(DEFAULT_DRONE_INFO),
         'hls_url': None,
         'job_id': params.get('job_id'),
@@ -141,6 +143,10 @@ def register_stream(service, params):
         'task_name': params.get('task_name'),
     }
     service.active_streams[cid] = st
+    try:
+        apply_mock_from_env(service, cid)
+    except Exception as error:
+        logger.warning("[mock] worker 模拟遥测注入失败: %s", error)
     return st
 
 
@@ -279,9 +285,7 @@ def worker_main(idx, cmd_queue, out_queue):
             elif kind == 'stop':
                 _handle_stop(service, msg['client_id'], msg.get('job_id'))
             elif kind == 'drone':
-                st = service.active_streams.get(msg['client_id'])
-                if st:
-                    st['drone_info'] = msg['drone_info']
+                apply_real_telemetry(service, msg['client_id'], msg['drone_info'])
             elif kind == 'shutdown':
                 logger.info("[worker %d] 收到退出命令", idx)
                 for st in service.active_streams.values():

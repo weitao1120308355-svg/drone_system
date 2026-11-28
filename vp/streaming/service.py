@@ -8,6 +8,8 @@ import threading
 import time
 
 from vp.llm import LLM_Analyzer
+from vp.locate.mock_telemetry import apply_mock_from_env
+from vp.locate.telemetry import apply_real_telemetry
 from vp.logging_config import setup_logger
 from vp.streaming.vision_model import VisionModel
 logger = setup_logger()
@@ -207,6 +209,7 @@ class StreamService:
                 'height_bias': height_bias,
                 'device_id': device_id,
                 'job_id': video_id,
+                'start_time': self.active_streams[client_id]['start_time'],
             })
             if worker_idx is None:
                 # 被池子拒绝（显存不足），清理刚登记的流，前端已收到 stream_error
@@ -214,8 +217,6 @@ class StreamService:
                 self._stream_meta.pop(client_id, None)
                 return
             self.active_streams[client_id]['worker'] = worker_idx
-            if os.getenv('VP_MOCK_TELEMETRY'):
-                logger.warning("[mock] 池模式下模拟遥测不生效（worker 遥测表独立）: %s", client_id)
             return
 
         # ---- 单进程内联模式：同样做显存保护 ----
@@ -242,17 +243,16 @@ class StreamService:
             args=(rtsp_url, client_id, local_video_path, task_name, height_bias, device_id, video_id),
             daemon=True,
         )
-        thread.start()
         self.active_streams[client_id]['thread'] = thread
 
         # 本地模拟遥测：设置了 VP_MOCK_TELEMETRY（JSON 路径或内联 JSON）时，
         # 用模拟的 lat/lon/alt/heading 覆盖上面的默认 drone_info；未设置则无操作。
         # 之后若前端推送真实遥测（drone_info()），会再次覆盖，真机数据优先。
         try:
-            from vp.locate.mock_telemetry import apply_mock_from_env
             apply_mock_from_env(self, client_id)
         except Exception as e:
             logger.warning("[mock] 模拟遥测注入失败: %s", e)
+        thread.start()
 
 
 
@@ -336,33 +336,10 @@ class StreamService:
 
 
     def drone_info(self, data, client_id):
-        
-        logger.debug("收到客户端: %s的飞行信息", client_id)
-        speed = data.get('horizontalSpeed')
-        pitch_angle = data.get('pitchAngle')
-        g_pitch = data.get('gPitch')
-        relative_altitude = data.get('relativeAltitude')
-
-        drone_info = {
-            'horizontalSpeed': speed,
-            'pitchAngle': pitch_angle,
-            'relativeAltitude': relative_altitude,
-            'gPitch': g_pitch,
-        }
-        logger.debug(
-            "飞行速度: %s, 飞行器俯仰角: %s, 云台俯仰角: %s, 相对高度: %s",
-            speed, pitch_angle, g_pitch, relative_altitude,
-        )
-
-        if client_id in self.active_streams:
-            self.active_streams[client_id]['drone_info'] = drone_info
-            # 真机遥测优先：停掉本地 mock 的逐帧刷新（若未启用则无操作）
-            from vp.locate.mock_telemetry import uninstall
-            uninstall(self, client_id)
-
-        # 多进程模式：飞行信息要转给对应的 worker（速度/坐标换算在 worker 里用）
-        if self.pool is not None:
-            self.pool.drone_info(client_id, drone_info)
+        updated = apply_real_telemetry(self, client_id, data, publish=self.pool is None)
+        if updated and self.pool is not None:
+            # worker 统一处理定位、模拟切换及位置推送，保持同一连接的发包顺序。
+            self.pool.drone_info(client_id, data)
 
     def handle_stop_stream(self, data, client_id):
         logger.info("接收到stop_stream命令, 视频推理停止")
