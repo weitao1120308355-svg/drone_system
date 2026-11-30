@@ -30,6 +30,19 @@ try:
     HEARTBEAT_TIMEOUT = float(os.getenv('VP_WORKER_HB_TIMEOUT', '12') or 12)
 except (TypeError, ValueError):
     HEARTBEAT_TIMEOUT = 12.0
+# 冷启动宽限（秒）：worker 加载模型（import torch/paddle、拉起 OCR 子进程）结束前
+# 还没进主循环、还没开始发心跳。用正常的 12s/40s 判超时会把 4 个 worker 集体重启，
+# 旧进程没死透、新进程又一起拉起来，内存越滚越大（2026-11-30 内存打满崩溃就是这个）。
+# 收到第一个心跳后才按正常超时判断。
+try:
+    COLDSTART_TIMEOUT = float(os.getenv('VP_WORKER_COLDSTART_TIMEOUT', '300') or 300)
+except (TypeError, ValueError):
+    COLDSTART_TIMEOUT = 300.0
+# 单个 worker 最多重启次数；超过就停手报错误，不让重启风暴把内存吃光。
+try:
+    MAX_RESTARTS = int(os.getenv('VP_WORKER_MAX_RESTARTS', '3') or 3)
+except (TypeError, ValueError):
+    MAX_RESTARTS = 3
 # 事件队列积压告警阈值（条）。送图不节流后每帧都会过队列,
 # 超过这个深度基本可以确定是上行带宽或后端消费跟不上。
 BACKLOG_WARN = 300
@@ -73,6 +86,7 @@ class _WorkerHandle:
         self.cmd_queue = cmd_queue
         self.clients = set()
         self.last_hb = time.time()
+        self.first_hb = None   # 第一次收到心跳的时间；None 表示还在冷启动（加载模型）
         self.restarts = 0
 
     @property
@@ -105,8 +119,10 @@ class WorkerPool:
         self._client_worker = {}               # client_id -> worker idx
         self._last_backlog_warn = 0.0
 
-        for i in range(self.size):
-            self._workers.append(self._spawn(i))
+        # 错开启动：上一个 worker 加载完（发出第一个心跳）再拉下一个。
+        # 4 个 worker 同时加载模型会把内存瞬间顶到 4 倍，把小内存的机器打死（2026-11-30 崩溃）。
+        self._pending = list(range(1, self.size))
+        self._workers.append(self._spawn(0))
 
         self._dispatcher = threading.Thread(target=self._dispatch_loop, daemon=True,
                                             name="workerpool-dispatch")
@@ -269,9 +285,12 @@ class WorkerPool:
                     self._forward(msg)
                 elif kind == 'hb':
                     idx = msg.get('idx')
+                    now_hb = time.time()
                     for w in self._workers:
                         if w.idx == idx:
-                            w.last_hb = time.time()
+                            if w.first_hb is None:
+                                w.first_hb = now_hb
+                            w.last_hb = now_hb
                             break
                 elif kind == 'stream_done':
                     cid = msg.get('client_id')
@@ -322,14 +341,31 @@ class WorkerPool:
         while self._running:
             time.sleep(2.0)
             now = time.time()
+            self._spawn_next_if_ready()
             for w in self._workers:
                 if not w.proc.is_alive():
                     logger.error("worker %d (pid=%s) 已退出, 正在重启", w.idx, w.proc.pid)
                     self._handle_worker_death(w)
                     continue
-                if now - w.last_hb > HEARTBEAT_TIMEOUT:
+                if now - w.last_hb > self._hb_timeout_for(w):
                     logger.error("worker %d 心跳超时 %.0fs, 重启", w.idx, now - w.last_hb)
                     self._handle_worker_death(w)
+
+    def _hb_timeout_for(self, w):
+        """第一个心跳前按冷启动宽限判断，到了之后切换成正常心跳超时。"""
+        if w.first_hb is None:
+            return COLDSTART_TIMEOUT
+        return HEARTBEAT_TIMEOUT
+
+    def _spawn_next_if_ready(self):
+        """上一个 worker 加载完成（第一个心跳）后才拉下一个，内存峰值只算一份 worker。"""
+        if not self._pending:
+            return
+        last = self._workers[-1]
+        if last.first_hb is None and last.proc.is_alive():
+            return
+        idx = self._pending.pop(0)
+        self._workers.append(self._spawn(idx))
 
     def _handle_worker_death(self, w):
         with self._lock:
@@ -348,12 +384,13 @@ class WorkerPool:
                 except Exception:
                     pass
 
-        try:
-            if w.proc.is_alive():
-                w.proc.terminate()
-                w.proc.join(timeout=2)
-        except Exception:
-            pass
+        # terminate 只杀 worker 自己，它拉起的 OCR 子进程会变成孤儿继续吃内存，所以杀整棵进程树
+        self._kill_worker_tree(w)
+
+        if w.restarts + 1 > MAX_RESTARTS:
+            logger.error("worker %d 已重启 %d 次, 不再重启（防止重启风暴把内存吃光）。"
+                         "请检查机器内存/CPU 后重启服务", w.idx, w.restarts)
+            return
 
         try:
             new_handle = self._spawn(w.idx)
@@ -364,3 +401,23 @@ class WorkerPool:
         with self._lock:
             self._workers = [new_handle if x.idx == w.idx else x for x in self._workers]
         logger.warning("worker %d 已重启(第 %d 次), 丢失 %d 路流", w.idx, new_handle.restarts, len(lost))
+
+    def _kill_worker_tree(self, w):
+        """Windows 上把 worker 连同它的全部子进程（含 OCR 子进程）一起杀掉；taskkill 失败再退回 terminate。"""
+        pid = w.proc.pid
+        if os.name == 'nt' and pid:
+            try:
+                subprocess.Popen(
+                    ['taskkill', '/F', '/T', '/PID', str(pid)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                ).wait(timeout=5)
+                return
+            except Exception as e:
+                logger.warning("taskkill 杀 worker %d 进程树失败: %s, 退回 terminate", w.idx, e)
+        try:
+            if w.proc.is_alive():
+                w.proc.terminate()
+                w.proc.join(timeout=2)
+        except Exception:
+            pass
