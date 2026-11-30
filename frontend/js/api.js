@@ -51,6 +51,8 @@ export const api = {
   },
   getEventSummary: () => _req('/api/events/summary'),
   getEvent: (id) => _req('/api/events/' + encodeURIComponent(id)).then(d => d.event),
+  getInspections: () => _req('/api/inspections'),
+  getInspectionEvents: (id) => _req('/api/inspections/' + encodeURIComponent(id) + '/events').then(d => d.events),
   // 会话列表（目录级，全量，含 event_count）
   getSessions: () => _req('/api/snapshots').then(d => d.sessions),
   // 单会话详情（含 VLM 分析 HTML）

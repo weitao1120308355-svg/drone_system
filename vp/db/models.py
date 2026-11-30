@@ -9,7 +9,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Double, Float, ForeignKey, Index, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Double, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from vp.db.database import Base
@@ -52,6 +52,17 @@ class Event(Base):
     # 其他
     image_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     analyze_result: Mapped[Optional[str]] = mapped_column(Text, nullable=True)              # 完整 markdown 原文
+
+
+class InspectionRun(Base):
+    """一次巡检的时间边界。同一连接可以启动多次。"""
+    __tablename__ = 'inspection_runs'
+    __table_args__ = (UniqueConstraint('session_id', 'started_at'),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(128))
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    task_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
 
 class VideoRun(Base):

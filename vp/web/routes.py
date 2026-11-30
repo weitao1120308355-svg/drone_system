@@ -7,6 +7,7 @@ import os
 
 from flask import Response, request, send_from_directory, jsonify, redirect
 from sqlalchemy import func
+from sqlalchemy.exc import SQLAlchemyError
 
 from vp.llm import simple_markdown
 from vp.llm.markdown import extract_analysis_summary, parse_analyze_result
@@ -22,7 +23,6 @@ logger = setup_logger()
 # 全局占位符，由 register() 填充
 _app = None
 _socketio = None
-_INSPECTION_START_FILE = '.started_at'
 
 
 def _event_payload(event):
@@ -58,6 +58,7 @@ def register(app, socketio):
 
     # 延迟导入 stream_service（避免循环导入）
     from vp.streaming import stream_service
+    from vp.db.inspections import INSPECTION_START_FILE, inspection_events, inspection_ranges, record_inspection_start
 
     #浏览器打开127.0.0.1默认载入index.html
     @app.route('/')
@@ -97,7 +98,7 @@ def register(app, socketio):
 
             has_conclusion = os.path.exists(os.path.join(session_path, 'conclusion.md'))
             try:
-                started_at = (Path(session_path) / _INSPECTION_START_FILE).read_text(encoding='ascii').strip()
+                started_at = (Path(session_path) / INSPECTION_START_FILE).read_text(encoding='ascii').strip()
             except OSError:
                 started_at = None
 
@@ -177,6 +178,41 @@ def register(app, socketio):
             result['events'].append(event)
 
         return jsonify(result)
+
+    @app.route('/api/inspections')
+    def api_get_inspections():
+        from vp.db import SessionLocal
+
+        with SessionLocal() as db:
+            inspections = inspection_ranges(db)
+        active_starts = {
+            (session_id, datetime.fromtimestamp(stream['start_time']))
+            for session_id, stream in stream_service.active_streams.copy().items()
+        }
+        tasks = []
+        for inspection in inspections:
+            start = (inspection['session_id'], inspection['lower_bound'])
+            tasks.append({
+                'id': inspection['id'],
+                'started_at': inspection['started_at'].isoformat(timespec='microseconds'),
+                'task_name': inspection['task_name'],
+                'legacy': inspection['lower_bound'] is None,
+                'active': start in active_starts,
+            })
+        default_id = tasks[0]['id'] if tasks else None
+        default_id = next((task['id'] for task in tasks if not task['active']), default_id)
+        return jsonify({'inspections': tasks, 'default_id': default_id})
+
+    @app.route('/api/inspections/<inspection_id>/events')
+    def api_get_inspection_events(inspection_id):
+        from vp.db import SessionLocal
+
+        with SessionLocal() as db:
+            inspection = next((item for item in inspection_ranges(db) if item['id'] == inspection_id), None)
+            if inspection is None:
+                return jsonify({'error': '没有找到这次巡检任务'}), 404
+            rows = inspection_events(db, inspection)
+            return jsonify({'events': [_event_payload(event) for event in rows]})
 
     @app.route('/api/events')
     def api_get_events():
@@ -303,14 +339,22 @@ def register(app, socketio):
         stream = stream_service.active_streams.get(client_id)
         if stream is not None and stream is not previous_stream:
             # 与事件目录使用同一台服务器的本地时间和微秒格式。
-            started_at = inspection_started_at(stream['start_time'])
+            started_at = datetime.fromtimestamp(stream['start_time'])
             session_path = Path('snapshots') / client_id
+            start_marker = inspection_started_at(stream['start_time'])
             try:
                 session_path.mkdir(parents=True, exist_ok=True)
-                (session_path / _INSPECTION_START_FILE).write_text(started_at, encoding='ascii')
+                (session_path / INSPECTION_START_FILE).write_text(start_marker, encoding='ascii')
             except OSError as exc:
                 logger.warning('无法保存巡检开始时间 %s: %s', client_id, exc)
-            socketio.emit('stream_started', {'client_id': client_id, 'started_at': started_at}, room=client_id)
+            task_name = data.get('wayName')
+            if not isinstance(task_name, str):
+                task_name = None
+            try:
+                record_inspection_start(client_id, started_at, task_name)
+            except SQLAlchemyError as exc:
+                logger.warning('无法记录巡检任务 %s: %s', client_id, exc)
+            socketio.emit('stream_started', {'client_id': client_id, 'started_at': start_marker}, room=client_id)
 
     @socketio.on('stop_stream')
     def handle_stop_stream(data):

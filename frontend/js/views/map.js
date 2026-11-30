@@ -27,12 +27,16 @@ export const skeleton = `
 <div class="view-head map-heading">
   <div>
     <h1 class="view-title">事件地图</h1>
-    <p class="view-desc">查看最近 200 条巡检事件的位置</p>
+    <p class="view-desc">按巡检任务查看事件及位置</p>
   </div>
 </div>
 <div class="event-map map-workspace">
   <div class="map-main">
     <div class="map-toolbar">
+      <div class="map-task-picker">
+        <label for="mp-inspection">巡检任务</label>
+        <select class="input" id="mp-inspection" disabled><option>正在读取巡检任务…</option></select>
+      </div>
       <div class="map-overview" role="status">
         <span class="map-overview-label">已定位</span>
         <span class="map-overview-count"><strong id="mp-located">—</strong> / <span id="mp-total">—</span></span>
@@ -48,7 +52,7 @@ export const skeleton = `
   </div>
   <aside class="map-inspector" aria-labelledby="mp-points-title">
     <div class="map-inspector-head">
-      <div class="map-inspector-title"><h2 id="mp-points-title">事件点位</h2><span id="mp-visible" class="map-result-count" aria-live="polite">—</span></div>
+      <div class="map-inspector-title"><h2 id="mp-points-title">本次巡检事件</h2><span id="mp-visible" class="map-result-count" aria-live="polite">—</span></div>
       <select id="mp-category" class="input map-category" aria-label="筛选事件类别" disabled><option value="">全部类别</option></select>
     </div>
     <div class="map-points" id="mp-points"><div class="map-points-message">正在读取事件…</div></div>
@@ -62,17 +66,24 @@ export const skeleton = `
   </aside>
 </div>`;
 
-export async function mount(el){
+export function mount(el){
+  const inspectionSelect = el.querySelector('#mp-inspection');
   const categorySelect = el.querySelector('#mp-category');
   const pointList = el.querySelector('#mp-points');
   const visibleCount = el.querySelector('#mp-visible');
+  const locatedCount = el.querySelector('#mp-located');
+  const totalCount = el.querySelector('#mp-total');
+  const coverage = el.querySelector('#mp-coverage');
   const selection = el.querySelector('#mp-selection');
   const selectedTitle = el.querySelector('#mp-selected-title');
   const selectedCoords = el.querySelector('#mp-selected-coords');
   const fitButton = el.querySelector('#mp-fit');
-  let locatedEvents = [];
+  const pointsTitle = el.querySelector('#mp-points-title');
+  let taskEvents = [];
   let displayedEvents = [];
   let selectedEvent = null;
+  let loadVersion = 0;
+  let taskLabels = new Map();
   const eventMap = createEventMap(el.querySelector('.event-map'), selectPoint);
 
   function selectPoint(event, focus = false){
@@ -85,21 +96,85 @@ export async function mount(el){
     selection.hidden = !selectedEvent;
     if (!selectedEvent) return;
     selectedTitle.textContent = `${eventCategory(selectedEvent)} · #${selectedEvent.id}`;
-    selectedCoords.textContent = `${selectedEvent.lat.toFixed(5)}, ${selectedEvent.lon.toFixed(5)}`;
+    selectedCoords.textContent = hasEventLocation(selectedEvent)
+      ? `${selectedEvent.lat.toFixed(5)}, ${selectedEvent.lon.toFixed(5)}`
+      : '未定位';
   }
 
   function renderPoints(){
     const category = categorySelect.value;
-    displayedEvents = category ? locatedEvents.filter(event => eventCategory(event) === category) : locatedEvents;
-    eventMap.setEvents(displayedEvents, category);
+    displayedEvents = category ? taskEvents.filter(event => eventCategory(event) === category) : taskEvents;
+    const located = eventMap.setEvents(displayedEvents, `${inspectionSelect.value}/${category}`);
     visibleCount.textContent = `${displayedEvents.length} 条`;
-    fitButton.disabled = displayedEvents.length === 0;
+    fitButton.disabled = located === 0;
     pointList.innerHTML = displayedEvents.length ? displayedEvents.map(pointRow).join('') :
-      '<div class="map-points-message">暂无带坐标的巡检事件</div>';
+      '<div class="map-points-message">本次巡检暂无事件</div>';
     pointList.scrollTop = 0;
     selectPoint(displayedEvents[0]);
   }
 
+  async function loadInspection(){
+    const inspectionId = inspectionSelect.value;
+    pointsTitle.textContent = taskLabels.get(inspectionId) || '本次巡检事件';
+    const requestVersion = ++loadVersion;
+    taskEvents = [];
+    displayedEvents = [];
+    categorySelect.innerHTML = '<option value="">全部类别</option>';
+    categorySelect.disabled = true;
+    visibleCount.textContent = '—';
+    locatedCount.textContent = '—';
+    totalCount.textContent = '—';
+    coverage.hidden = true;
+    fitButton.disabled = true;
+    pointList.innerHTML = '<div class="map-points-message">正在读取事件…</div>';
+    selectPoint(null);
+    eventMap.setEvents([], inspectionId);
+
+    try {
+      const events = await api.getInspectionEvents(inspectionId);
+      // 连续切换任务时，较早请求的结果不能覆盖当前任务。
+      if (requestVersion !== loadVersion) return;
+      taskEvents = events;
+      const located = getLocatedEvents(events).length;
+      locatedCount.textContent = located;
+      totalCount.textContent = events.length;
+      coverage.max = Math.max(1, events.length);
+      coverage.value = located;
+      coverage.hidden = events.length === 0;
+      categorySelect.innerHTML = `<option value="">全部类别（${events.length}）</option>` +
+        countCategories(events).map(([category, count]) =>
+          `<option value="${esc(category)}">${esc(category)}（${count}）</option>`).join('');
+      categorySelect.disabled = events.length === 0;
+      renderPoints();
+    } catch (error) {
+      if (requestVersion === loadVersion) pointList.innerHTML = errBox(error);
+    }
+  }
+
+  async function loadInspections(){
+    try {
+      const { inspections, default_id } = await api.getInspections();
+      if (!el.isConnected) return;
+      if (!inspections.length){
+        inspectionSelect.innerHTML = '<option>暂无巡检任务</option>';
+        pointList.innerHTML = '<div class="map-points-message">暂无巡检任务</div>';
+        return;
+      }
+      taskLabels = buildTaskLabels(inspections);
+      inspectionSelect.innerHTML = inspections.map(task =>
+        `<option value="${esc(task.id)}" title="${esc(task.started_at)}">${esc(taskLabels.get(task.id))}</option>`
+      ).join('');
+      inspectionSelect.value = default_id;
+      inspectionSelect.disabled = false;
+      loadInspection();
+    } catch (error) {
+      if (!el.isConnected) return;
+      inspectionSelect.innerHTML = '<option>读取巡检任务失败</option>';
+      pointList.innerHTML = errBox(error);
+    }
+  }
+
+  inspectionSelect.onchange = loadInspection;
   categorySelect.onchange = renderPoints;
   pointList.onclick = action => {
     const button = action.target.closest('.map-point');
@@ -110,33 +185,52 @@ export async function mount(el){
   fitButton.onclick = eventMap.fitEvents;
   el.querySelector('#mp-detail').onclick = () => openEventDetail(selectedEvent);
 
-  try {
-    const events = await api.getEvents();
-    if (!el.isConnected){
-      eventMap.destroy();
-      return;
-    }
-    locatedEvents = getLocatedEvents(events);
-    el.querySelector('#mp-located').textContent = locatedEvents.length;
-    el.querySelector('#mp-total').textContent = events.length;
-    const coverage = el.querySelector('#mp-coverage');
-    coverage.max = Math.max(1, events.length);
-    coverage.value = locatedEvents.length;
-    coverage.hidden = events.length === 0;
-    categorySelect.innerHTML = `<option value="">全部类别（${locatedEvents.length}）</option>` +
-      countCategories(locatedEvents).map(([category, count]) =>
-        `<option value="${esc(category)}">${esc(category)}（${count}）</option>`).join('');
-    categorySelect.disabled = locatedEvents.length === 0;
-    renderPoints();
-  } catch (error) {
-    pointList.innerHTML = errBox(error);
+  loadInspections();
+  return () => {
+    loadVersion += 1;
+    eventMap.destroy();
+  };
+}
+
+// 下拉选项和右侧面板标题共用的任务文本：任务名在前，时间简化为 月-日 时:分。
+function taskLabel(inspection, withSeconds){
+  const parts = [];
+  if (inspection.task_name) parts.push(inspection.task_name);
+  parts.push(compactTime(inspection.started_at, withSeconds));
+  if (inspection.legacy) parts.push('历史记录');
+  if (inspection.active) parts.push('进行中');
+  return parts.join(' · ');
+}
+
+function compactTime(iso, withSeconds){
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  const base = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return withSeconds ? `${base}:${pad(d.getSeconds())}.${pad(d.getMilliseconds())}` : base;
+}
+
+// id → 显示文本；同一秒开始的任务带上秒和毫秒来区分。
+function buildTaskLabels(inspections){
+  const startsPerSecond = new Map();
+  for (const inspection of inspections){
+    const second = inspection.started_at.slice(0, 19);
+    startsPerSecond.set(second, (startsPerSecond.get(second) || 0) + 1);
   }
-  return eventMap.destroy;
+  const labels = new Map();
+  for (const inspection of inspections){
+    const second = inspection.started_at.slice(0, 19);
+    labels.set(inspection.id, taskLabel(inspection, startsPerSecond.get(second) > 1));
+  }
+  return labels;
+}
+
+function hasEventLocation(event){
+  return Number.isFinite(event.lat) && Number.isFinite(event.lon) &&
+    Math.abs(event.lat) <= 90 && Math.abs(event.lon) <= 180 && (event.lat !== 0 || event.lon !== 0);
 }
 
 function getLocatedEvents(events){
-  return events.filter(event => Number.isFinite(event.lat) && Number.isFinite(event.lon) &&
-    Math.abs(event.lat) <= 90 && Math.abs(event.lon) <= 180 && (event.lat !== 0 || event.lon !== 0));
+  return events.filter(hasEventLocation);
 }
 
 function eventCategory(event){
@@ -161,7 +255,7 @@ function pointRow(event){
     <span class="map-point-symbol" style="--category-color:${categoryColor(category)}" aria-hidden="true"></span>
     <span class="map-point-text">
       <span class="map-point-heading"><strong>${esc(category)}</strong><span>#${esc(event.id)}</span></span>
-      <span class="map-point-time" title="${esc(time)}">${esc(compactTime)}</span>
+      <span class="map-point-time" title="${esc(time)}">${esc(compactTime)}${hasEventLocation(event) ? '' : ' · 未定位'}</span>
       ${summary.missing ? '' : `<span class="map-point-summary">${esc(summary.text)}</span>`}
     </span>
     <span class="map-point-chevron" aria-hidden="true"></span>
