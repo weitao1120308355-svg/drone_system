@@ -17,6 +17,7 @@ img_for_analyze/
 # Local/editor/assistant settings
 .vscode/
 .claude/settings.local.json
+.workbuddy/
 
 #doc
 /docs

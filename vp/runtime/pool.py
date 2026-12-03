@@ -96,9 +96,13 @@ class _WorkerHandle:
 
 class WorkerPool:
     def __init__(self, size=2, streams_per_proc=3, socketio_provider=None,
-                 on_stream_prepared=None, on_stream_done=None, max_streams=None):
+                 on_stream_prepared=None, on_stream_done=None, max_streams=None,
+                 handlers=None):
         self.size = max(1, int(size))
         self.streams_per_proc = max(1, int(streams_per_proc))
+        # handlers（算法服务）：on_frame / on_reset / on_state，由 API 进程提供。
+        # 为 None 时走旧单体的 socketio 转发路径。
+        self.handlers = handlers
         # 建议总路数上限：超过只告警,不拒绝（业务侧允许丢帧,只是会漏目标）
         # 设为 0 表示不限制
         self.max_streams = int(max_streams) if max_streams else _env_int('VP_MAX_STREAMS', 8)
@@ -234,6 +238,23 @@ class WorkerPool:
         with self._lock:
             return len(self._client_worker)
 
+    def status(self):
+        """给 /v1/health 用的进程池快照。"""
+        with self._lock:
+            workers = list(self._workers)
+        alive = sum(1 for w in workers if w.proc.is_alive())
+        ready = sum(1 for w in workers if w.first_hb is not None and w.proc.is_alive())
+        try:
+            backlog = self._out.qsize()
+        except (NotImplementedError, OSError):
+            backlog = None
+        return {
+            'size': len(workers),
+            'alive': alive,
+            'ready': ready,
+            'backlog': backlog,
+        }
+
     def shutdown(self):
         self._running = False
         for w in self._workers:
@@ -282,7 +303,10 @@ class WorkerPool:
             kind = msg.get('kind')
             try:
                 if kind == 'event':
+                    # 旧单体：worker 里的 LegacySocketSink 产出的 socketio 事件
                     self._forward(msg)
+                elif kind in ('frame', 'reset', 'state'):
+                    self._dispatch_algo(msg)
                 elif kind == 'hb':
                     idx = msg.get('idx')
                     now_hb = time.time()
@@ -337,6 +361,26 @@ class WorkerPool:
             except Exception as e:
                 logger.error("stream_prepared 回调失败: %s", e)
 
+    def _dispatch_algo(self, msg):
+        """算法服务：frame / reset / state 交给 API 进程注册的 handlers。
+
+        调度线程只做投递，不做阻塞发送（WebSocket 发送在事件循环里做）。
+        """
+        cid = msg.get('client_id')
+        kind = msg.get('kind')
+        if self.handlers is None:
+            logger.debug("收到算法服务消息但未配置 handlers, 丢弃: kind=%s cid=%s", kind, cid)
+            return
+        try:
+            if kind == 'frame':
+                self.handlers.on_frame(cid, msg.get('message') or {})
+            elif kind == 'reset':
+                self.handlers.on_reset(cid, msg.get('message') or {})
+            else:
+                self.handlers.on_state(cid, msg.get('state'), msg.get('detail') or {})
+        except Exception as e:
+            logger.error("分发 %s 消息失败 (cid=%s): %s", kind, cid, e)
+
     def _monitor_loop(self):
         while self._running:
             time.sleep(2.0)
@@ -374,13 +418,19 @@ class WorkerPool:
             for cid in lost:
                 self._client_worker.pop(cid, None)
 
-        # 通知前端这些流已经断了,避免一直转圈
+        # 通知这些流已经断了,避免一直转圈（算法服务走 handlers → 状态回调）
         socketio = self._socketio_provider()
         if socketio is not None:
             for cid in lost:
                 try:
                     socketio.emit('video_finished', {'client_id': cid, 'job_id': None,
                                                      'reason': 'worker_crashed'}, room=cid)
+                except Exception:
+                    pass
+        if self.handlers is not None:
+            for cid in lost:
+                try:
+                    self.handlers.on_state(cid, 'failed', {'reason': 'worker_crashed'})
                 except Exception:
                     pass
 

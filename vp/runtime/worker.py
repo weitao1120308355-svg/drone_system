@@ -18,6 +18,7 @@ import time
 from vp.locate.mock_telemetry import apply_mock_from_env
 from vp.locate.telemetry import apply_real_telemetry
 from vp.logging_config import setup_logger
+from vp.streaming.sink import FrameSink, LegacySocketSink
 
 logger = setup_logger()
 
@@ -30,9 +31,9 @@ DEFAULT_DRONE_INFO = {
 
 
 class RemoteSocketIO:
-    """把 socketio.emit 转成 IPC 消息，由 master 统一发给客户端。
+    """把 socketio.emit 转成 IPC 消息，由 master 统一发给客户端（旧单体专用）。
 
-    只替换 emit 这一个接口，所以 AsyncStreamEncoder / 转码完成等现有代码不用改。
+    只替换 emit 这一个接口，所以旧路径的代码不用改。
     """
 
     def __init__(self, out_queue):
@@ -53,6 +54,37 @@ class RemoteSocketIO:
             self.dropped += 1
             if self.dropped % 200 == 1:
                 logger.error("事件回传失败(累计 %d 次): %s", self.dropped, e)
+
+
+class WorkerQueueSink(FrameSink):
+    """算法服务：把 frame / reset / state 放进 mp.Queue，由 API 进程分发。
+
+    消息里没有任何图片，队列内存占用比旧 new_frame 小一个数量级。
+    """
+
+    def __init__(self, out_queue):
+        self._q = out_queue
+        self.dropped = 0
+        self.sent = 0
+
+    def _put(self, payload):
+        try:
+            self._q.put_nowait(payload)
+            self.sent += 1
+        except Exception as e:
+            self.dropped += 1
+            if self.dropped % 200 == 1:
+                logger.error("帧/状态回传失败(累计 %d 次): %s", self.dropped, e)
+
+    def on_frame(self, job_id, message, legacy_payload=None):
+        # 每帧一条，不能静默丢；队列无限长，积压由 API 侧的 WS 缓冲负责
+        self._put({'kind': 'frame', 'client_id': job_id, 'message': message})
+
+    def on_reset(self, job_id, message):
+        self._put({'kind': 'reset', 'client_id': job_id, 'message': message})
+
+    def on_state(self, job_id, state, detail):
+        self._put({'kind': 'state', 'client_id': job_id, 'state': state, 'detail': detail})
 
 
 def _env_bool(name, default=False):
@@ -78,19 +110,34 @@ class NullAnalyzer:
 
 
 class WorkerStreamService:
-    """VisionModel 需要的最小 StreamService 实现（active_streams / analyzer / _socketio）。"""
+    """VisionModel 需要的最小 StreamService 实现（active_streams / analyzer / sink）。
 
-    def __init__(self, out_queue):
+    output_mode:
+      'legacy' → 输出走 LegacySocketSink（IPC 里的 kind='event'，旧单体行为）
+      'algo'   → 输出走 WorkerQueueSink（kind='frame'/'reset'/'state'）
+    """
+
+    def __init__(self, out_queue, output_mode='legacy'):
         self.active_streams = {}
         self.analyzer = NullAnalyzer()
-        self._socketio = RemoteSocketIO(out_queue)
+        self.output_mode = output_mode
         self._out = out_queue
+        if output_mode == 'algo':
+            self._remote = None
+            self.sink = WorkerQueueSink(out_queue)
+        else:
+            self._remote = RemoteSocketIO(out_queue) if out_queue is not None else None
+            self.sink = LegacySocketSink(lambda: self._remote)
+        # 旧代码路径仍会读 _socketio（如 SnapshotReasoner），算法服务下为 None
+        self._socketio = self._remote
 
     def get_drone_info(self, client_id):
         st = self.active_streams.get(client_id)
         return st['drone_info'] if st else dict(DEFAULT_DRONE_INFO)
 
     def notify(self, kind, **payload):
+        if self._out is None:
+            return
         try:
             self._out.put_nowait({'kind': kind, **payload})
         except Exception:
@@ -98,30 +145,10 @@ class WorkerStreamService:
 
 
 def build_vision_model(params, service):
-    """按 master 下发的参数构造 VisionModel（与 service.py 里的参数保持一致）。"""
-    from vp.streaming.vision_model import VisionModel
+    """按 master 下发的参数构造 VisionModel（实现在 vp/streaming/builder.py，两条路径共用）。"""
+    from vp.streaming.builder import build_vision_model as _build
 
-    task_name = params.get('task_name') or "交安设施巡查变焦-8倍"
-    try:
-        zoom_factor = int(task_name[-2])
-    except (TypeError, ValueError, IndexError):
-        zoom_factor = 8
-
-    return VisionModel(
-        source_path=params['rtsp_url'],
-        local_video_path=params['local_video_path'],
-        client_id=params['client_id'],
-        task_name=task_name,
-        stream_service=service,
-        pil=True,
-        seg=False,
-        ocr=params.get('ocr', True),
-        detect=True,
-        zoom_factor=zoom_factor,
-        height_bias=params.get('height_bias', 12),
-        device_id=params.get('device_id', '001'),
-        job_id=params.get('job_id'),
-    )
+    return _build(params, service)
 
 
 def register_stream(service, params):
@@ -165,15 +192,19 @@ def _handle_start(service, params, threads_map):
     vm = build_vision_model(params, service)
     threads = vm()
     st['threads'] = threads
+    st['vm'] = vm
+    st['encoder'] = getattr(vm, 'async_encoder', None)
 
     def _watch():
         for t in threads:
             t.join()
         service.active_streams.pop(cid, None)
-        try:
-            cleanup_video_results(os.getenv('VP_VIDEO_RESULTS_DIR', "video_results"))
-        except Exception as e:
-            logger.error("清理历史视频失败: %s", e)
+        if service.output_mode == 'legacy':
+            # 本地录像清理只属于旧单体；算法服务不落本地视频
+            try:
+                cleanup_video_results(os.getenv('VP_VIDEO_RESULTS_DIR', "video_results"))
+            except Exception as e:
+                logger.error("清理历史视频失败: %s", e)
         threads_map.pop(cid, None)
         service.notify('stream_done', client_id=cid)
         logger.info("[worker %s] 流 %s 正常退出", params.get('worker_idx'), cid)
@@ -204,7 +235,8 @@ def _handle_stop(service, client_id, job_id=None):
     def _finalize():
         for t in threads:
             t.join()
-        if os.getenv('VP_VIDEO_TRANSFER_ENABLE', 'false').strip().lower() not in {
+        if service.output_mode == 'legacy' and os.getenv(
+                'VP_VIDEO_TRANSFER_ENABLE', 'false').strip().lower() not in {
             '0', 'false', 'no', 'off', 'disable', 'disabled'
         }:
             try:
@@ -214,7 +246,23 @@ def _handle_stop(service, client_id, job_id=None):
                 logger.info("视频传输完成: %s", video_id)
             except Exception as e:
                 logger.error("视频传输失败 %s: %s", video_id, e)
-        service._socketio.emit('video_finished', meta, room=client_id)
+
+        encoder = st.get('encoder')
+        last_frame_id = 0
+        if encoder is not None:
+            last_frame_id = max(0, int(getattr(encoder, 'frame_seq', 1)) - 1)
+        detail = {
+            'state': 'stopped',
+            'client_id': client_id,
+            'job_id': meta['job_id'],
+            'generation': getattr(encoder, 'stream_generation', None),
+            'duration_s': round(time.time() - st['start_time'], 3),
+            'last_frame_id': last_frame_id,
+            # 旧单体仍需要 video_finished 事件
+            'legacy_event': 'video_finished',
+            'legacy_payload': meta,
+        }
+        service.sink.on_state(client_id, 'stopped', detail)
 
     threading.Thread(target=_finalize, daemon=True, name=f"finalize_{client_id}").start()
 
@@ -228,9 +276,11 @@ def worker_main(idx, cmd_queue, out_queue):
 
     from vp.streaming import vision_model  # noqa: F401  预热导入，避免首个流卡在建模型
 
-    service = WorkerStreamService(out_queue)
+    # 输出通道由父进程通过环境变量下发：algo=算法服务，legacy=旧单体（默认）
+    output_mode = os.getenv('VP_OUTPUT_MODE', 'legacy').strip().lower()
+    service = WorkerStreamService(out_queue, output_mode=output_mode)
     threads_map = {}
-    logger.info("[worker %d] 启动, pid=%s", idx, os.getpid())
+    logger.info("[worker %d] 启动, pid=%s, 输出模式=%s", idx, os.getpid(), output_mode)
 
     # OCR 必须在"本进程还没有做过任何 cv2/torch 并行计算"之前初始化：
     # paddle 初始化会把 OpenMP 线程数改成 1，如果此时 OpenCV 的线程池已经跑起来了，

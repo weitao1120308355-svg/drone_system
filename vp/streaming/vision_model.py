@@ -166,10 +166,19 @@ class VisionModel:
         job_id=None,          # 新增（测试服务器对接）：本次任务的 job 编号,来自启动请求的 jobId
         max_draw_targets=10,   # 画面上最多绘制多少个目标框,超出的目标只统计不绘制
         max_label_targets=10,   # 其中最多给多少个目标画文字标牌（框照画,只是不带文字）
+        # ---- 算法服务用：默认值保持旧单体的行为 ----
+        enable_snapshot=True,      # False 时不判断事件、不截图、不入库
+        enable_local_video=True,   # False 时不写本地 mp4
+        stream_key=None,           # 推流路径；None 时退化为 live/{client_id}/{device_id}
+        encode_fps=None,           # 编码帧率；None 时用视频源 fps
     ):
         self.img_root = img_root
         self.img_dir = os.path.join(self.img_root, client_id)
         self.device_id = device_id
+        self.enable_snapshot = bool(enable_snapshot)
+        self.enable_local_video = bool(enable_local_video)
+        self.stream_key = stream_key
+        self.encode_fps = encode_fps
         self.job_id = job_id  # 新增（测试服务器对接）：本次任务的 job 编号
 
         # 绘制预算：框额度与文字额度分开,可用环境变量在部署现场调,不用改代码
@@ -248,35 +257,44 @@ class VisionModel:
 
         fourcc = cv2.VideoWriter_fourcc(*'avc1')
         write_fps = self._get_mapping_fps()
-        self.async_writer = AsyncVideoWriter(
-            local_video_path,
-            fourcc,
-            write_fps,
-            (self.video_width, self.video_height),
-            max_queue_size=1000,
-        )
+        # 算法服务不写本地视频（不录像），enable_local_video=False 时完全不构造写盘器
+        if self.enable_local_video and local_video_path:
+            self.async_writer = AsyncVideoWriter(
+                local_video_path,
+                fourcc,
+                write_fps,
+                (self.video_width, self.video_height),
+                max_queue_size=1000,
+            )
+        else:
+            self.async_writer = None
 
         self.async_encoder = AsyncStreamEncoder(
             client_id,
             self.stream_service,
             60,
             mode=self.source_path[:4],
-            fps=self.fps,
+            fps=self.encode_fps or self.fps,
             device_id=self.device_id,
-            job_id=self.job_id  # 新增（测试服务器对接）
+            job_id=self.job_id,  # 新增（测试服务器对接）
+            stream_key=self.stream_key,
         )
 
         # LLM 未使能时事件截图整体关闭：不判断事件、不生成快照
+        # 算法服务：enable_snapshot=False，整块事件判定/截图/入库都不参与
         analyzer = getattr(self.stream_service, "analyzer", None)
         snapshot_enable = bool(analyzer.enable) if analyzer is not None else False
-        self.snapshoter = SnapshotReasoner(
-            save_dir="snapshots",
-            video_width=self.video_width,
-            video_height=self.video_height,
-            client_id=client_id,
-            enable=snapshot_enable,
-            socketio=getattr(self.stream_service, '_socketio', None),
-        )
+        if self.enable_snapshot:
+            self.snapshoter = SnapshotReasoner(
+                save_dir="snapshots",
+                video_width=self.video_width,
+                video_height=self.video_height,
+                client_id=client_id,
+                enable=snapshot_enable,
+                socketio=getattr(self.stream_service, '_socketio', None),
+            )
+        else:
+            self.snapshoter = None
 
         self.world_xyt_history = defaultdict(list)
         self.pixel_xy_history = defaultdict(list)
@@ -577,7 +595,7 @@ class VisionModel:
                         )
 
                         # LLM 未使能时不生成事件,直接跳过截图入队
-                        if self.snapshoter.enable:
+                        if self.snapshoter is not None and self.snapshoter.enable:
                             self.snapshoter.enqueue_frame(
                                 items_info,
                                 items_info_txt_list,
@@ -595,10 +613,11 @@ class VisionModel:
                     if self.simu_debug:
                         items_info = self._get_fake_items_info(30)
 
-                    video_write_start = time.time()
-                    self.async_writer.write_frame(processed_frame)
-                    video_write_dur = (time.time() - video_write_start) * 1e3
-                    logger.debug("video write: %.2f ms", video_write_dur)
+                    if self.async_writer is not None:
+                        video_write_start = time.time()
+                        self.async_writer.write_frame(processed_frame)
+                        video_write_dur = (time.time() - video_write_start) * 1e3
+                        logger.debug("video write: %.2f ms", video_write_dur)
 
                     post_process_fps = 1 / ((time.time() + 0.001) - last_update_time)
                     total_post_process_frame += post_process_fps
@@ -637,11 +656,11 @@ class VisionModel:
                 time.sleep(0.1)
 
         # 线程退出前, 停止异步写入和编码器
-        if hasattr(self, 'async_writer'):
+        if getattr(self, 'async_writer', None) is not None:
             self.async_writer.stop()
         if hasattr(self, 'async_encoder'):
             self.async_encoder.stop()
-        if hasattr(self, 'snapshoter'):
+        if getattr(self, 'snapshoter', None) is not None:
             self.snapshoter.stop()
 
         logger.info("后处理平均FPS: %.1f", total_post_process_frame / post_process_loops if post_process_loops else 0)
@@ -977,6 +996,9 @@ class VisionModel:
         item_info['p_size'] = str(w * h)
         item_info['p_w'] = str(w)
         item_info['p_h'] = str(h)
+        # 检测器原始 xywh（左上角原点、y 不翻转）。算法服务的 frame 消息 box 直接用它，
+        # 旧字段 p_location_xy 里的 y 是翻转过的，不能反推回原图坐标。
+        item_info['p_box'] = [float(x), float(y), float(w), float(h)]
         item_info['class_name'] = class_name[cls]
         item_info['conf'] = str(conf)
 
