@@ -14,8 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from vp.logging_config import setup_logger
 
-from backend.event_judge import EventJudge
-from backend.event_store import LineCache, build_txt_line
+from backend.events.judge import EventJudge
+from backend.events.store import LineCache, build_txt_line
 
 logger = setup_logger(__name__)
 
@@ -248,8 +248,17 @@ class StreamJob:
             logger.warning('[%s] 抓图器未就绪，事件丢弃 %s', self.client_id, hit.event_name)
             return
         taken = grabber.wait_and_take(frame_ids, timeout_s=CAPTURE_TIMEOUT_S)
-        captured = [(fid, image) for fid, image in taken.items() if image is not None]
-        got = sorted(fid for fid, _ in captured)
+
+        # 只留真正取到的帧：超时的那些值是 None
+        captured = []
+        for frame_id, image in taken.items():
+            if image is not None:
+                captured.append((frame_id, image))
+        captured.sort(key=lambda pair: pair[0])
+
+        got = []
+        for frame_id, _image in captured:
+            got.append(frame_id)
         logger.info('[%s] 事件 %s 触发帧=%d 取到帧号=%s',
                     self.client_id, hit.event_name, hit.frame_id, got)
 

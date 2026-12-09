@@ -14,7 +14,7 @@ import time
 from vp.llm.markdown import event_folder_order, extract_info, parse_analyze_result
 from vp.logging_config import setup_logger
 
-from backend.algo_client import AlgoError
+from backend.algo.client import AlgoError
 
 logger = setup_logger(__name__)
 

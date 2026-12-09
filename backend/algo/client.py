@@ -254,7 +254,7 @@ class AlgoClient:
 
         try:
             async with connector as ws:
-                async for raw in ws:
+                async for raw in ws:    #类似一个针对迭代器的while True循环 一直在这里取消息
                     self._dispatch(job_id, raw)
         except ConnectionClosed as exc:
             code = exc.code

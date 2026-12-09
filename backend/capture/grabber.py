@@ -133,22 +133,44 @@ class FrameGrabber:
         self.pts_mode = None
 
     def wait_and_take(self, frame_ids, timeout_s=2.0):
-        """等这些 frame_id 都进缓冲（或超时 / 流结束），返回 {frame_id: ndarray|None}。"""
+        """等这些 frame_id 进缓冲（或超时 / 流结束）。
+
+        返回的字典一定包含全部 frame_ids：等到的值是 ndarray，没等到的值是 None。
+        """
         wanted = [int(fid) for fid in frame_ids]
-        found = {}
         deadline = time.monotonic() + max(0.0, float(timeout_s))
+        taken = {}
+
         with self._cond:
             while True:
-                found = {fid: frame for fid, frame in self._buffer if fid in wanted}
-                if len(found) == len(wanted):
+                taken = self._pick(wanted)
+
+                # 全齐了
+                if len(taken) == len(wanted):
                     break
+                # 流停了，不会再有新帧
                 if self._stop.is_set():
                     break
+                # 超时
                 remain = deadline - time.monotonic()
                 if remain <= 0:
                     break
+                # 睡一会再看，最长 0.2 秒醒一次
                 self._cond.wait(min(remain, 0.2))
-        return {fid: found.get(fid) for fid in wanted}
+
+        # 缺的帧补 None，保证调用方拿到的键是齐的
+        result = {}
+        for fid in wanted:
+            result[fid] = taken.get(fid)
+        return result
+
+    def _pick(self, wanted):
+        """在缓冲里挑出 wanted 中的帧，返回 {frame_id: ndarray}；缺的不出现。"""
+        picked = {}
+        for fid, frame in self._buffer:
+            if fid in wanted:
+                picked[fid] = frame
+        return picked
 
     # ------------------------------------------------------------------ 读流
     def _run(self):

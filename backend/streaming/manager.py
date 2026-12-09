@@ -16,14 +16,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from vp.logging_config import setup_logger
 
-from backend import telemetry
-from backend.algo_client import AlgoError
+from backend.streaming import telemetry
+from backend.algo.client import AlgoError
 from backend.config import (DEFAULT_DEVICE_ID, DEFAULT_HEIGHT_BIAS, DEFAULT_TASK_NAME,
                             DEFAULT_ZOOM_FACTOR)
-from backend.event_store import EventStore
-from backend.frame_grabber import FrameGrabber
-from backend.stream_job import StreamJob
-from backend.video_recorder import VideoRecorder, cleanup_video_results
+from backend.events.store import EventStore
+from backend.capture.grabber import FrameGrabber
+from backend.streaming.job import StreamJob
+from backend.capture.recorder import VideoRecorder, cleanup_video_results
 
 logger = setup_logger(__name__)
 

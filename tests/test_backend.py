@@ -30,13 +30,13 @@ os.environ['BE_GRAB_TIMEOUT_S'] = '1'
 
 import numpy as np                                                    # noqa: E402
 
-from backend.algo_client import AlgoClient, AlgoError                  # noqa: E402
-from backend.config import Settings                                    # noqa: E402
-from backend.event_judge import EventHit, EventJudge                   # noqa: E402
-from backend.event_store import EventStore, build_txt_line             # noqa: E402
-from backend.frame_grabber import FrameGrabber                         # noqa: E402
-from backend.job_manager import JobManager                             # noqa: E402
-from backend.stream_job import map_items                               # noqa: E402
+from backend.config import Settings                                   # noqa: E402
+from backend.algo.client import AlgoClient, AlgoError                 # noqa: E402
+from backend.capture.grabber import FrameGrabber                      # noqa: E402
+from backend.events.judge import EventHit, EventJudge                 # noqa: E402
+from backend.events.store import EventStore, build_txt_line           # noqa: E402
+from backend.streaming.job import map_items                           # noqa: E402
+from backend.streaming.manager import JobManager                      # noqa: E402
 from vp.db import init_db                                              # noqa: E402
 
 

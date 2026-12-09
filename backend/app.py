@@ -16,10 +16,10 @@ import os
 from flask import Flask
 from flask_socketio import SocketIO
 
-from backend.analysis_worker import AnalysisWorker
-from backend.algo_client import AlgoClient
-from backend.job_manager import JobManager
-from backend.ws_shim import WerkzeugWebSocketShim
+from backend.analysis.worker import AnalysisWorker
+from backend.algo.client import AlgoClient
+from backend.streaming.manager import JobManager
+from backend.api.ws_shim import WerkzeugWebSocketShim
 from vp.logging_config import setup_logger
 
 logger = setup_logger(__name__)
@@ -63,7 +63,7 @@ def create_app(settings):
     )
 
     # ---- 路由 ----
-    from backend import routes
+    from backend.api import routes
     routes.register(app, socketio, settings, jobs, algo)
 
     # websocket 收尾兼容（werkzeug 3.1 下协议边界问题，详见 ws_shim 注释）
