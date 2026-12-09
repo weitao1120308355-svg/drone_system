@@ -1,0 +1,30 @@
+# 后端服务依赖（conda 环境 minimind，Python 3.10.19）
+# 安装：pip install -r requirements.txt
+#
+# 后端**不需要** torch / ultralytics / paddleocr——它不做任何推理。
+# 启动时会自检并打印 `'torch' in sys.modules = False`，加载了就说明 import 越界。
+#
+# 版本是当前实测值，避免换环境时漂移。
+
+# ---- Web 与实时通信 ----
+flask==3.0.3
+flask-socketio==5.6.0
+python-socketio==5.16.0
+python-engineio==4.13.0
+
+# ---- 算法服务客户端（HTTP + 帧 WebSocket）----
+httpx==0.28.1
+websockets==16.1.1
+
+# ---- 截图、录像、图像处理 ----
+opencv-python==4.12.0.88
+numpy==2.2.6
+
+# ---- 数据库 ----
+sqlalchemy==2.0.46
+
+# ---- 录像 SFTP 上传（可选，BE_VIDEO_TRANSFER_ENABLE=true 时才用到）----
+paramiko==4.0.0
+
+# ---- 历史数据问答（/qa 页面用到，延迟导入）----
+langchain-ollama==1.0.1

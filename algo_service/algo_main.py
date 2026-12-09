@@ -20,6 +20,13 @@ def main():
 
     logger = setup_logger()
 
+    # 相对路径固定：fonts/msyh.ttc（画框字体）和 bytetrack.yaml（跟踪参数）
+    # 都按当前工作目录查找，从别的目录启动会静默回退到系统字体或默认参数。
+    root_dir = os.path.dirname(os.path.abspath(__file__))
+    if os.path.abspath(os.getcwd()) != root_dir:
+        logger.info('切换工作目录到算法服务根目录: %s', root_dir)
+        os.chdir(root_dir)
+
     # worker 进程据此切换输出通道（spawn 会继承环境变量）
     os.environ['VP_OUTPUT_MODE'] = 'algo'
 

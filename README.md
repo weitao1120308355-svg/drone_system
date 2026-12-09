@@ -7,7 +7,7 @@
 
 两者通过 HTTP（控制面）与 WebSocket（帧数据面）通信，画面经 MediaMTX 中转。数据库与磁盘图片只由后端接触，算法服务不写库。
 
-> 旧单体的 `vp_main.py`、`vp/web/` 已于 2026-12-09 删除，业务逻辑全部迁入 `backend/`。
+> 旧单体的 `vp_main.py`、`vp/web/` 已于 2026-12-09 删除，业务逻辑全部迁入 `backend_service/backend/`。
 
 ## 功能概览
 
@@ -51,12 +51,19 @@
 - MediaMTX（本地联调可用 `VP_MEDIAMTX_AUTOSTART=1` 自动拉起）
 - Ollama，用于事件图片分析，默认模型 `qwen3.5:9b`
 
-Python 依赖见 `requirements-algo.txt`（两个服务共用同一份环境）：
+两个服务各有自己的依赖清单，后端**不需要** torch / ultralytics / paddleocr：
 
 ```bash
 conda activate minimind
-pip install -r requirements-algo.txt
+
+# 算法服务（FastAPI + 推理 + 推流）
+pip install -r algo_service/requirements.txt
+
+# 后端服务（Flask + 截图 + 数据库）
+pip install -r backend_service/requirements.txt
 ```
+
+两个服务当前共用同一个 conda 环境；要分机器部署时，各装各的清单即可。
 
 如果启用 OCR，还需要：
 
@@ -227,6 +234,7 @@ powershell -ExecutionPolicy Bypass -File .\start.local.ps1 -Algo
 
 ```bash
 # 算法服务（8000）
+cd algo_service
 ALGO_API_KEY=devkey \
 ALGO_PORT=8000 \
 RTSP_PUSH_BASE=rtsp://127.0.0.1:8554/live \
@@ -234,6 +242,7 @@ VP_WORKER_PROCS=1 \
 python algo_main.py
 
 # 后端服务（8080），另开一个终端
+cd backend_service
 BE_ALGO_API_KEY=devkey \
 BE_ALGO_URL=http://127.0.0.1:8000 \
 BE_PORT=8080 \
@@ -441,7 +450,7 @@ Failed to load OpenH264 library: openh264-1.8.0-win64.dll
 [ERROR:0@0.020] global cap_ffmpeg_impl.hpp:3281 open VIDEOIO/FFMPEG: Failed to initialize VideoWriter
 ```
 
-**根因**：`vp/streaming/vision_model.py` 用 `cv2.VideoWriter_fourcc(*'avc1')`（H.264）编码 mp4。OpenCV Python 在 Windows 下的 H.264 编码依赖 Cisco 的 `openh264-<version>-win64.dll`，pip 安装 `opencv-python` 时**不会**自带这个 dll——因专利授权原因，Cisco 要求运行时自行下载。opencv-python 4.11.0 锁定的文件名是 `openh264-1.8.0-win64.dll`。
+**根因**：`algo_service/vp/streaming/vision_model.py` 用 `cv2.VideoWriter_fourcc(*'avc1')`（H.264）编码 mp4。OpenCV Python 在 Windows 下的 H.264 编码依赖 Cisco 的 `openh264-<version>-win64.dll`，pip 安装 `opencv-python` 时**不会**自带这个 dll——因专利授权原因，Cisco 要求运行时自行下载。opencv-python 4.11.0 锁定的文件名是 `openh264-1.8.0-win64.dll`。
 
 注意：`VideoWriter.isOpened()` 在缺 dll 时仍会返回 `True`，之后每一帧 `write()` 静默丢弃，看不到运行时报错，只能靠启动日志和最终文件大小发现。
 
@@ -471,7 +480,7 @@ Failed to load OpenH264 library: openh264-1.8.0-win64.dll
 
    看到 `OpenH264 Video Codec provided by Cisco Systems, Inc.`（且不再出现 `Failed to load`）就算修好。
 
-**如果不想折腾 dll**：把 [vp/streaming/vision_model.py](vp/streaming/vision_model.py) 里的 `fourcc = cv2.VideoWriter_fourcc(*'avc1')` 改成 `*'mp4v'` 也能立刻跑通，代价是文件体积略大、部分播放器兼容性稍差。
+**如果不想折腾 dll**：把 [algo_service/vp/streaming/vision_model.py](algo_service/vp/streaming/vision_model.py) 里的 `fourcc = cv2.VideoWriter_fourcc(*'avc1')` 改成 `*'mp4v'` 也能立刻跑通，代价是文件体积略大、部分播放器兼容性稍差。
 
 **opencv-python 版本对应的 openh264 版本**：需要哪个版本以启动日志中报错的文件名为准（如 `openh264-2.3.1-win64.dll` 就下 2.3.1）。
 
@@ -483,56 +492,90 @@ Failed to load OpenH264 library: openh264-1.8.0-win64.dll
 python tests/test_backend.py
 ```
 
-## 开发提示
+## 目录结构
 
-代码分两块，**两个服务之间代码零依赖**：算法侧 `vp/`，后端侧 `backend/`。
+项目根只有两个**自包含的服务目录**，各自的代码、资产、配置、日志、测试都在自己的根下。
+把其中一个目录整体拷到另一台机器，装好它自己的 `requirements.txt` 就能跑。
+
+```text
+drone_system/
+├── algo_service/                 # 算法服务根（可整体拷走）
+│   ├── algo_main.py                入口
+│   ├── vp/                         全部算法代码
+│   ├── model_bin/                  检测/分割模型（不进 Git）
+│   ├── bytetrack.yaml              跟踪参数
+│   ├── fonts/                      画框字体
+│   ├── logs/                       algo-api.log / worker*.log
+│   ├── tests/                      test_frame_message.py
+│   ├── tools/                      联调脚本
+│   └── requirements.txt            算法依赖
+├── backend_service/              # 后端服务根（可整体拷走）
+│   ├── backend_main.py             入口
+│   ├── backend/                    全部后端代码
+│   ├── frontend/                   页面（Flask 静态目录）
+│   ├── prompt_template/            提示词模板（只有后端读）
+│   ├── snapshots/                  事件截图（不进 Git）
+│   ├── video_results/              巡检录像（不进 Git）
+│   ├── logs/                       backend.log
+│   ├── vp_data.db                  SQLite 数据库（不进 Git）
+│   ├── tests/                      test_backend.py
+│   ├── tools/                      存量修复脚本
+│   └── requirements.txt            后端依赖
+├── docs/                         设计文档
+├── temp/                         临时验证脚本（不进 Git）
+├── start.all.ps1                 一键起两个服务
+├── start.local.ps1               单服务启动，环境变量的唯一来源
+└── README.md
+```
+
+两个服务互不 import，可以用两条命令自检（都应为空）：
+
+```bash
+grep -rnE "^\s*(from vp|import vp)" backend_service/backend backend_service/backend_main.py
+grep -rnE "^\s*(from backend|import backend)" algo_service/vp algo_service/algo_main.py
+```
 
 ### 入口
 
 | 入口 | 作用 |
 | --- | --- |
-| `algo_main.py` | 算法服务启动（FastAPI + uvicorn，单 API 进程） |
-| `backend_main.py` | 后端服务启动（Flask + Socket.IO） |
+| `algo_service/algo_main.py` | 算法服务启动（FastAPI + uvicorn，单 API 进程） |
+| `backend_service/backend_main.py` | 后端服务启动（Flask + Socket.IO） |
 | `start.all.ps1` | 一键启动/停止/检查 |
 | `start.local.ps1` | 单服务启动，所有环境变量的唯一来源 |
 
-### 算法侧 `vp/`
+### 算法侧 `algo_service/vp/`
 
 | 路径 | 作用 |
 | --- | --- |
-| `vp/api/` | FastAPI 应用、起停流接口、帧 WebSocket、job 注册表 |
-| `vp/streaming/` | 推理流水线、帧消息构造、推流编码 |
-| `vp/processors/` | 检测、分割、OCR |
-| `vp/tracker/` | ByteTrack |
-| `vp/io/` | 视频读写、异步编码、画框 |
-| `vp/locate/` | 像素坐标 → 经纬度 |
-| `vp/streaming/frame_message.py` | 每帧 `items_info` 的组装（后端唯一的数据来源） |
+| `algo_service/vp/api/` | FastAPI 应用、起停流接口、帧 WebSocket、job 注册表 |
+| `algo_service/vp/streaming/` | 推理流水线、帧消息构造、推流编码 |
+| `algo_service/vp/processors/` | 检测、分割、OCR |
+| `algo_service/vp/tracker/` | ByteTrack |
+| `algo_service/vp/io/` | 视频读写、异步编码、画框 |
+| `algo_service/vp/locate/` | 像素坐标 → 经纬度 |
+| `algo_service/vp/streaming/frame_message.py` | 每帧 `items_info` 的组装（后端唯一的数据来源） |
 
-### 后端侧 `backend/`
+### 后端侧 `backend_service/backend/`
 
 | 路径 | 作用 |
 | --- | --- |
-| `backend/api/routes.py` | 全部 REST 接口 + Socket.IO 事件 |
-| `backend/streaming/manager.py` | 起流/停流/终态/断连全流程 |
-| `backend/streaming/job.py` | 单路流状态机 + 帧管道 |
-| `backend/algo/client.py` | 算法服务客户端（HTTP 控制面 + WS 数据面） |
-| `backend/capture/grabber.py` | ffmpeg 拉流 → 环形缓冲，供截图取帧 |
-| `backend/capture/recorder.py` | 录像与结果目录清理 |
-| `backend/events/judge.py` / `store.py` | 事件判定 / 截图落盘入库 |
-| `backend/analysis/worker.py` | 停流后调 `/v1/analyze` 并回填 |
-| `backend/analysis/prompt.py` | 读 `prompt_template/`、注入上下文、拼完整提示词 |
-| `backend/db/` | 数据库（表结构、查询、巡检区间） |
-| `backend/llm/qa.py` | 历史数据问答 |
-| `backend/core/` | 后端自带的通用工具（logging / markdown / mediamtx / trans_video） |
+| `backend_service/backend/api/routes.py` | 全部 REST 接口 + Socket.IO 事件 |
+| `backend_service/backend/streaming/manager.py` | 起流/停流/终态/断连全流程 |
+| `backend_service/backend/streaming/job.py` | 单路流状态机 + 帧管道 |
+| `backend_service/backend/algo/client.py` | 算法服务客户端（HTTP 控制面 + WS 数据面） |
+| `backend_service/backend/capture/grabber.py` | ffmpeg 拉流 → 环形缓冲，供截图取帧 |
+| `backend_service/backend/capture/recorder.py` | 录像与结果目录清理 |
+| `backend_service/backend/events/judge.py` / `store.py` | 事件判定 / 截图落盘入库 |
+| `backend_service/backend/analysis/worker.py` | 停流后调 `/v1/analyze` 并回填 |
+| `backend_service/backend/analysis/prompt.py` | 读 `prompt_template/`、注入上下文、拼完整提示词 |
+| `backend_service/backend/db/` | 数据库（表结构、查询、巡检区间） |
+| `backend_service/backend/llm/qa.py` | 历史数据问答 |
+| `backend_service/backend/core/` | 后端自带的通用工具（logging / markdown / mediamtx / trans_video） |
 
-依赖方向单向：`api → streaming → {algo, capture, events, analysis} → db · llm → core`。反方向不允许；接口层不写业务规则，业务层不 import flask。
+后端内部依赖方向单向：`api → streaming → {algo, capture, events, analysis} → db · llm → core`。反方向不允许；接口层不写业务规则，业务层不 import flask。
 
-两个服务互不 import，可以用两条命令自检（都应为空）：
-
-```bash
-grep -rn "from vp\|import vp" backend/ backend_main.py      # 后端不依赖 vp
-grep -rn "from backend\|import backend" vp/ algo_main.py   # vp 不依赖后端
-```
+后端启动时会打印 `'vp' in sys.modules = False` 与 `'torch' in sys.modules = False`，两者都必须为 False。
 
 后端启动时还会打印 `'vp' in sys.modules = False`——跑起来的后端进程里确实一个 vp 模块都没加载。
 

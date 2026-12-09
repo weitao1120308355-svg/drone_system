@@ -1,0 +1,27 @@
+# 算法服务依赖（conda 环境 minimind，Python 3.10.19）
+# 安装：pip install -r requirements.txt
+#
+# 算法只做推理 + 推流，不碰数据库、不碰 Flask。flask / flask-socketio 是后端专属，
+# 这里不需要——已从本清单移除。
+#
+# 版本是当前实测值，避免换环境时漂移。
+
+# ---- 服务框架（FastAPI + uvicorn，单进程）----
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2
+pydantic-settings>=2
+
+# ---- 帧消息 WebSocket 与对外 HTTP ----
+websockets>=12
+httpx>=0.27
+
+# ---- 推理流水线 ----
+ultralytics==8.3.252
+torch==2.9.1
+opencv-python==4.12.0.88
+numpy==2.2.6
+pillow==11.3.0
+
+# ---- VLM 调用（/v1/analyze，只推理不解析）----
+langchain-ollama==1.0.1
