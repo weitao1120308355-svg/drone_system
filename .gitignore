@@ -40,8 +40,8 @@ video_bin/
 .DS_Store
 Thumbs.db
 
-# Local overrides with real credentials
-start.local.ps1
+# 各服务的现场配置（含密码），模板 config.example.ps1 才进仓库
+config.local.ps1
 
 # Timestamped experimental backups
 vp_main*_[0-9]*.py

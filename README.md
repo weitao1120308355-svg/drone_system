@@ -107,13 +107,37 @@ Windows PowerShell：
 New-Item -ItemType Directory -Force video_results,snapshots,img_for_analyze
 ```
 
-## 配置环境变量
+## 配置
 
-变量分成两组，不要混用：`ALGO_*` 只给算法服务，`BE_*` 只给后端服务。**`ALGO_API_KEY` 与 `BE_ALGO_API_KEY` 必须相同**，否则起流会返回 401。
+配置按服务分开，各自放在自己的目录下，启动脚本只负责加载：
 
-使用 `start.local.ps1` 启动时这些都已配好（算法 key 默认 `devkey`），只需按现场情况改脚本里的 IP、模型路径等。
+```text
+algo_service\config.local.ps1       算法服务全部变量（模板 config.example.ps1）
+backend_service\config.local.ps1    后端服务全部变量（模板 config.example.ps1）
+```
 
-### 算法服务（`ALGO_*`）
+`config.local.ps1` 含现场值和密码，已被 `.gitignore` 忽略；`config.example.ps1` 进仓库，是新机器上的默认值。
+找不到 `config.local.ps1` 时会自动回落到模板并打印警告，所以把整个服务目录拷到另一台机器也能直接跑起来。
+
+查当前加载到的配置（不启动服务）：
+
+```powershell
+.\start.ps1 -Algo -Check
+.\start.ps1 -Backend -Check
+```
+
+**跨服务契约**：下面几项两边都读，必须一致，否则推流地址对不上或事件链路断裂。
+`start.ps1` 启动前会自动比对，不一致会告警。
+
+- `MEDIAMTX_RTSP`：算法推到这里，后端从这里拉流/录像
+- `VP_LLM_ENABLE`、`VP_OLLAMA_MODEL`：是否判事件、用哪个模型
+- `VP_DEFAULT_VIDEO`：前端没传 RTSP 时的兜底视频
+- `VP_LOG_LEVEL`：两边日志级别
+
+变量命名：`ALGO_*` 只给算法，`BE_*` 只给后端，`VP_*` 是历史命名（多数归算法侧）。
+**`ALGO_API_KEY` 与 `BE_ALGO_API_KEY` 必须相同**，否则起流会返回 401。
+
+### 算法服务（`ALGO_*` 与 `VP_*`）
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -147,29 +171,25 @@ New-Item -ItemType Directory -Force video_results,snapshots,img_for_analyze
 | `BE_FFMPEG_BIN` | 空 | 指定 ffmpeg 路径，空则从 PATH 取 |
 | `BE_GRAB_TIMEOUT_S` | `10` | 抓图器等流出现的最长时间 |
 | `BE_GRAB_BUFFER_FRAMES` | `60` | 环形缓冲帧数，30fps 约 2 秒 |
+| `BE_VIDEO_TRANSFER_ENABLE` | `false` | `true` 时停流后把录像传 SFTP |
+| `BE_SFTP_HOST` / `BE_SFTP_PORT` | 空 / `22` | SFTP 上传目标；旧名 `VP_SFTP_*` 仍兼容 |
+| `BE_SFTP_USERNAME` / `BE_SFTP_PASSWORD` | 空 | SFTP 账号（写在 `config.local.ps1`，该文件不进 Git） |
+| `BE_SFTP_REMOTE_DIR` | `/home/uav/video` | 远端目录 |
+| `VP_MEDIAMTX_AUTOSTART` | `1` | `1` = 自动拉起本机 MediaMTX；线上服务器设为 `0` |
+| `VP_MEDIAMTX_BIN` | 空 | mediamtx 可执行文件路径 |
 
-### Windows / PowerShell 示例
+### 不走启动脚本时
 
-```powershell
-# 算法服务
-$env:ALGO_API_KEY = "devkey"
-$env:RTSP_PUSH_BASE = "rtsp://127.0.0.1:8554/live"
-$env:VP_DETECT_MODEL = "runs\detect\train61\weights\best_batch8.engine"
-
-# 后端服务
-$env:BE_ALGO_API_KEY = "devkey"
-$env:BE_ALGO_URL = "http://127.0.0.1:8000"
-```
-
-### Linux / macOS 示例
+直接设环境变量也可以，变量名与配置文件里完全一致（Linux 用 `export`，Windows 用 `$env:`）：
 
 ```bash
 export ALGO_API_KEY='devkey'
 export RTSP_PUSH_BASE='rtsp://127.0.0.1:8554/live'
-export VP_DETECT_MODEL='runs/detect/train61/weights/best_batch8.engine'
+export VP_DETECT_MODEL='model_bin/yolo12l_20261014.pt'
 
 export BE_ALGO_API_KEY='devkey'
 export BE_ALGO_URL='http://127.0.0.1:8000'
+export BE_MEDIAMTX_RTSP='rtsp://127.0.0.1:8554/live'
 ```
 
 ## 准备 Ollama
@@ -194,41 +214,49 @@ $env:VP_OLLAMA_MODEL = "你的模型名"
 
 ## 启动服务
 
+只有一个入口 `start.ps1`：不带参数起两个，加 `-Algo` / `-Backend` 只起一个。
+
 ### 方式一：一键启动（推荐）
 
 在项目根目录执行，脚本按 MediaMTX → 算法 → 后端的顺序拉起，每个服务等到就绪接口通过才起下一个：
 
 ```powershell
-.\start.all.ps1
+.\start.ps1
 ```
 
 常用参数：
 
 ```powershell
-.\start.all.ps1 -OpenBrowser     # 起完自动打开 http://127.0.0.1:8080
-.\start.all.ps1 -CheckOnly       # 只看当前哪些服务活着，不启动
-.\start.all.ps1 -Stop            # 停掉算法与后端（按命令行精确匹配，不误杀其它 python）
+.\start.ps1 -OpenBrowser     # 起完自动打开 http://127.0.0.1:8080
+.\start.ps1 -Status          # 只看现在哪些服务活着，不启动
+.\start.ps1 -Stop            # 停掉算法与后端（按命令行精确匹配，不误杀其它 python）
+.\start.ps1 -SkipAlgo        # 算法已在别处跑着时，只起后端
 ```
 
 ### 方式二：两个窗口分别启动
 
-`start.local.ps1` 会自动配好端口、模型路径、MediaMTX、key 和 conda 环境：
+`start.ps1` 只负责加载各自目录下的 `config.local.ps1`（端口、模型路径、MediaMTX、key、conda 解释器都在配置里）：
 
 ```powershell
 # 窗口 1：算法服务 8000
-.\start.local.ps1 -Algo
+.\start.ps1 -Algo
 
 # 窗口 2：后端服务 8080
-.\start.local.ps1 -Backend
+.\start.ps1 -Backend
 ```
 
 被执行策略拦住时加前缀：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\start.local.ps1 -Algo
+powershell -ExecutionPolicy Bypass -File .\start.ps1 -Algo
 ```
 
-不带参数运行会打印提示并退出（旧单体入口已删除）。
+想看某个服务到底加载了什么配置（不启动）：加 `-Check`。
+
+```powershell
+.\start.ps1 -Algo -Check
+.\start.ps1 -Backend -Check
+```
 
 ### 方式三：手动起（bash / 不用脚本）
 
@@ -482,6 +510,8 @@ drone_system/
 ├── algo_service/                 # 算法服务根（可整体拷走）
 │   ├── algo_main.py                入口
 │   ├── vp/                         全部算法代码
+│   ├── config.local.ps1            本服务配置（含密码，不进 Git）
+│   ├── config.example.ps1          配置模板（进 Git）
 │   ├── model_bin/                  检测/分割模型（不进 Git）
 │   ├── bytetrack.yaml              跟踪参数
 │   ├── fonts/                      画框字体
@@ -494,6 +524,8 @@ drone_system/
 │   ├── backend/                    全部后端代码
 │   ├── frontend/                   页面（Flask 静态目录）
 │   ├── prompt_template/            提示词模板（只有后端读）
+│   ├── config.local.ps1            本服务配置（含密码，不进 Git）
+│   ├── config.example.ps1          配置模板（进 Git）
 │   ├── snapshots/                  事件截图（不进 Git）
 │   ├── video_results/              巡检录像（不进 Git）
 │   ├── logs/                       backend.log
@@ -503,8 +535,7 @@ drone_system/
 │   └── requirements.txt            后端依赖
 ├── docs/                         设计文档
 ├── temp/                         临时验证脚本（不进 Git）
-├── start.all.ps1                 一键起两个服务
-├── start.local.ps1               单服务启动，环境变量的唯一来源
+├── start.ps1                      唯一启动入口：无参起两个，-Algo / -Backend 单起
 └── README.md
 ```
 
@@ -521,8 +552,7 @@ grep -rnE "^\s*(from backend|import backend)" algo_service/vp algo_service/algo_
 | --- | --- |
 | `algo_service/algo_main.py` | 算法服务启动（FastAPI + uvicorn，单 API 进程） |
 | `backend_service/backend_main.py` | 后端服务启动（Flask + Socket.IO） |
-| `start.all.ps1` | 一键启动/停止/检查 |
-| `start.local.ps1` | 单服务启动，所有环境变量的唯一来源 |
+| `start.ps1` | 唯一入口：默认起两个，`-Algo` / `-Backend` 单起，`-Status` / `-Stop` / `-Check` |
 
 ### 算法侧 `algo_service/vp/`
 
@@ -571,7 +601,8 @@ grep -rnE "^\s*(from backend|import backend)" algo_service/vp algo_service/algo_
 
 ## 部署检查清单
 
-- [ ] conda 环境已创建并安装 `requirements-algo.txt`
+- [ ] conda 环境已创建并安装两个服务的 `requirements.txt`
+- [ ] `algo_service\config.local.ps1` 与 `backend_service\config.local.ps1` 已按现场填好（用 `-Algo -Check` / `-Backend -Check` 核对）
 - [ ] `ALGO_API_KEY` 与 `BE_ALGO_API_KEY` 已设置且一致
 - [ ] `RTSP_PUSH_BASE` 指向真实可用的 MediaMTX
 - [ ] 检测模型路径存在，`VP_DETECT_MODEL` 配置正确
@@ -579,7 +610,7 @@ grep -rnE "^\s*(from backend|import backend)" algo_service/vp algo_service/algo_
 - [ ] FFmpeg 在 PATH 中，或 `BE_FFMPEG_BIN` 已指定
 - [ ] MediaMTX 已在 8554/8888 监听
 - [ ] Ollama 已启动，模型已拉取
-- [ ] `video_results/`、`snapshots/`、`img_for_analyze/` 目录存在
+- [ ] `video_results/`、`snapshots/` 目录存在
 - [ ] 服务端机器能访问无人机 RTSP
 - [ ] 端口 8000 / 8080 / 8554 / 8888 未被占用
 - [ ] 后端启动日志中 `'torch' in sys.modules = False`
