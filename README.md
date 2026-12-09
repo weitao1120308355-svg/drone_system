@@ -117,17 +117,12 @@ backend_service\config.local.ps1    后端服务全部变量（模板 config.exa
 ```
 
 `config.local.ps1` 含现场值和密码，已被 `.gitignore` 忽略；`config.example.ps1` 进仓库，是新机器上的默认值。
-找不到 `config.local.ps1` 时会自动回落到模板并打印警告，所以把整个服务目录拷到另一台机器也能直接跑起来。
+找不到 `config.local.ps1` 时会回落到模板，所以把整个服务目录拷到另一台机器也能直接跑起来。
 
-查当前加载到的配置（不启动服务）：
-
-```powershell
-.\start.ps1 -Algo -Check
-.\start.ps1 -Backend -Check
-```
+改完配置想确认变量是否生效，直接看服务启动时打印的横幅（脚本会列出监听地址、模型、数据库等关键项）。
 
 **跨服务契约**：下面几项两边都读，必须一致，否则推流地址对不上或事件链路断裂。
-`start.ps1` 启动前会自动比对，不一致会告警。
+改一侧就要同步改另一侧。
 
 - `MEDIAMTX_RTSP`：算法推到这里，后端从这里拉流/录像
 - `VP_LLM_ENABLE`、`VP_OLLAMA_MODEL`：是否判事件、用哪个模型
@@ -218,30 +213,23 @@ $env:VP_OLLAMA_MODEL = "你的模型名"
 
 ### 方式一：一键启动（推荐）
 
-在项目根目录执行，脚本按 MediaMTX → 算法 → 后端的顺序拉起，每个服务等到就绪接口通过才起下一个：
+在项目根目录执行，脚本先起算法，等就绪接口通过再起后端，避免"后端先起、算法还在加载模型"导致起流失败：
 
 ```powershell
 .\start.ps1
 ```
 
-常用参数：
-
-```powershell
-.\start.ps1 -OpenBrowser     # 起完自动打开 http://127.0.0.1:8080
-.\start.ps1 -Status          # 只看现在哪些服务活着，不启动
-.\start.ps1 -Stop            # 停掉算法与后端（按命令行精确匹配，不误杀其它 python）
-.\start.ps1 -SkipAlgo        # 算法已在别处跑着时，只起后端
-```
+两个服务各占一个独立窗口，Ctrl+C 或关窗口即可单独停。
 
 ### 方式二：两个窗口分别启动
 
 `start.ps1` 只负责加载各自目录下的 `config.local.ps1`（端口、模型路径、MediaMTX、key、conda 解释器都在配置里）：
 
 ```powershell
-# 窗口 1：算法服务 8000
+# 窗口 1：算法服务
 .\start.ps1 -Algo
 
-# 窗口 2：后端服务 8080
+# 窗口 2：后端服务
 .\start.ps1 -Backend
 ```
 
@@ -251,11 +239,15 @@ $env:VP_OLLAMA_MODEL = "你的模型名"
 powershell -ExecutionPolicy Bypass -File .\start.ps1 -Algo
 ```
 
-想看某个服务到底加载了什么配置（不启动）：加 `-Check`。
+### 停服务
+
+在窗口里按 Ctrl+C。进程残留时手动结束：
 
 ```powershell
-.\start.ps1 -Algo -Check
-.\start.ps1 -Backend -Check
+Get-Process mediamtx | Stop-Process -Force
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+    Where-Object { $_.CommandLine -like '*algo_main.py*' -or $_.CommandLine -like '*backend_main.py*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
 ### 方式三：手动起（bash / 不用脚本）
@@ -552,7 +544,7 @@ grep -rnE "^\s*(from backend|import backend)" algo_service/vp algo_service/algo_
 | --- | --- |
 | `algo_service/algo_main.py` | 算法服务启动（FastAPI + uvicorn，单 API 进程） |
 | `backend_service/backend_main.py` | 后端服务启动（Flask + Socket.IO） |
-| `start.ps1` | 唯一入口：默认起两个，`-Algo` / `-Backend` 单起，`-Status` / `-Stop` / `-Check` |
+| `start.ps1` | 唯一入口：默认起两个，`-Algo` / `-Backend` 单起 |
 
 ### 算法侧 `algo_service/vp/`
 
@@ -602,7 +594,7 @@ grep -rnE "^\s*(from backend|import backend)" algo_service/vp algo_service/algo_
 ## 部署检查清单
 
 - [ ] conda 环境已创建并安装两个服务的 `requirements.txt`
-- [ ] `algo_service\config.local.ps1` 与 `backend_service\config.local.ps1` 已按现场填好（用 `-Algo -Check` / `-Backend -Check` 核对）
+- [ ] `algo_service\config.local.ps1` 与 `backend_service\config.local.ps1` 已按现场填好（启动横幅里会打印关键项）
 - [ ] `ALGO_API_KEY` 与 `BE_ALGO_API_KEY` 已设置且一致
 - [ ] `RTSP_PUSH_BASE` 指向真实可用的 MediaMTX
 - [ ] 检测模型路径存在，`VP_DETECT_MODEL` 配置正确
