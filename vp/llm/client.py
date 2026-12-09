@@ -16,7 +16,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
-from vp.llm.markdown import extract_analysis_summary, parse_analyze_result
 from vp.logging_config import setup_logger
 
 logger = setup_logger()
@@ -154,14 +153,9 @@ class LLMClient:
                 raise LLMTimeout("推理超时")
 
             raw = result.content if hasattr(result, 'content') else str(result)
-            raw = raw or ""
-            fields = parse_analyze_result(raw)
-            return {
-                'is_real': fields['is_real'],
-                'analysis_confidence': fields['analysis_confidence'],
-                'severity': fields['severity'],
-                'summary': extract_analysis_summary(raw),
-                'raw_markdown': raw,
-            }
+            # 只返回 VLM 原始文本。
+            # 判定/置信度/严重等级的解析与入库是后端的职责（backend/core/markdown.py），
+            # 算法侧不再自己解析一份，避免两份正则各自漂移。
+            return {'raw_markdown': raw or ""}
         finally:
             self._sem.release()

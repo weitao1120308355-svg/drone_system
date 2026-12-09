@@ -105,10 +105,6 @@ class AnalyzeRequest(BaseModel):
 
 class AnalyzeResponse(BaseModel):
     task_id: str
-    is_real: Optional[bool] = None
-    analysis_confidence: Optional[str] = None
-    severity: Optional[str] = None
-    summary: Optional[str] = None
     raw_markdown: str
 
 

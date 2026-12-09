@@ -535,7 +535,9 @@ grep -rn "from backend\|import backend" vp/ algo_main.py   # vp 不依赖后端
 
 后端启动时还会打印 `'vp' in sys.modules = False`——跑起来的后端进程里确实一个 vp 模块都没加载。
 
-`backend/core/` 里是四个通用工具，原来是 `vp` 的共享代码，现在各复制一份由后端维护：日志配置、Markdown 渲染与 VLM 输出解析、本机 MediaMTX 自启动、录像 SFTP 上传。复制是为了让 `backend/` 能整目录拷走独立运行；代价是 `markdown.py` 的解析规则若调整，需要和 `vp/llm/markdown.py` 同步修改。
+`backend/core/` 里是四个通用工具，原来是 `vp` 的共享代码，现在归后端维护：日志配置、Markdown 渲染与 VLM 输出解析、本机 MediaMTX 自启动、录像 SFTP 上传。
+
+其中 **`markdown.py` 和 `mediamtx.py` 只有后端一份**——算法侧的 `vp/llm/markdown.py` 已删除，`/v1/analyze` 只返回 `raw_markdown`，解析与入库都由后端做；`vp/runtime/mediamtx.py` 本来就是没人调用的死代码，也删了。`logging.py` / `trans_video.py` 两边各有一份，因为算法服务自己也要写日志、也有 legacy 上传路径。
 
 ## 部署检查清单
 

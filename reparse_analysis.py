@@ -9,7 +9,7 @@
 """
 import os
 
-from vp.llm.markdown import parse_analyze_result
+from backend.core.markdown import parse_analyze_result
 from backend.db.repo import update_event_analysis
 
 

@@ -148,13 +148,8 @@ class AnalysisWorker:
             logger.warning('分析结果为空，不回填: %s', folder)
             return
 
-        fields = {
-            'is_real': body.get('is_real'),
-            'analysis_confidence': body.get('analysis_confidence'),
-            'severity': body.get('severity'),
-        }
-        if all(value is None for value in fields.values()):
-            fields = parse_analyze_result(raw)
+        # 算法只返回原始文本，判定/置信度/严重等级在本地解析后入库
+        fields = parse_analyze_result(raw)
 
         from backend.db.repo import update_event_analysis
 

@@ -1,13 +1,16 @@
 """
-Markdown 工具 - 简单的 Markdown→HTML 转换（不依赖外部库）
+Markdown 工具 - Markdown→HTML 渲染与 VLM 输出解析（不依赖外部库）
 
-本文件是 `vp/llm/markdown.py` 的后端副本：后端不再 import vp。
-做两件事：把分析结果渲染成页面（simple_markdown）、从分析文本里取入库字段
-（parse_analyze_result / extract_analysis_summary / extract_info / event_folder_order）。
+2026-12-09 起这是**唯一实现**：算法侧 `vp/llm/markdown.py` 已删除，
+算法服务的 `/v1/analyze` 只返回 VLM 原始文本，解析全在这里做。
 
-算法侧 `vp/llm/client.py` 也有一份同样逻辑，用于给 /v1/analyze 填结构化字段。
-两边职责已分开：算法只解析自己刚生成的文本，后端解析磁盘上已存的 md。
-因此这两份可以各自演进；若调整了解析规则，需要两边同步修改。
+做两件事：
+1. 渲染：`simple_markdown` 把分析结果转成页面 HTML；
+2. 解析：`parse_analyze_result` / `extract_analysis_summary` / `extract_info` /
+   `event_folder_order` 从分析文本里取值，用于回填数据库和列表展示。
+
+调用方：`backend/analysis/worker.py`（回填）、`backend/api/routes.py`（页面渲染）、
+`reparse_analysis.py`（存量修复）。
 """
 
 import re
