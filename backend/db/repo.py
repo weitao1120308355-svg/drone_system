@@ -5,7 +5,7 @@
 
 from sqlalchemy import func, select
 
-from backend.adapters.logging import setup_logger
+from backend.core.logging import setup_logger
 from backend.db.database import SessionLocal
 from backend.db.models import Event
 

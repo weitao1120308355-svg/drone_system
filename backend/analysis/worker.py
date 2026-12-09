@@ -11,8 +11,8 @@ import queue
 import threading
 import time
 
-from backend.adapters.llm import event_folder_order, extract_info, parse_analyze_result
-from backend.adapters.logging import setup_logger
+from backend.core.markdown import event_folder_order, extract_info, parse_analyze_result
+from backend.core.logging import setup_logger
 
 from backend.algo.client import AlgoError
 

@@ -13,7 +13,7 @@ import sys
 
 def main():
     # 1. 日志先切到 logs/backend.log，再导入其他模块（之后的 logger 都跟这个文件）
-    from backend.adapters.logging import configure_process_logging, setup_logger
+    from backend.core.logging import configure_process_logging, setup_logger
 
     configure_process_logging('backend')
     logger = setup_logger('backend')
@@ -41,11 +41,17 @@ def main():
 
     app, socketio = create_app(settings)
 
-    # 5. 自查：后端进程不允许加载 torch（文档 3.2）
+    # 5. 自查：后端进程不允许加载 torch（文档 3.2），也不允许加载 vp 包
     torch_loaded = 'torch' in sys.modules
     logger.info("'torch' in sys.modules = %s", torch_loaded)
     if torch_loaded:
         logger.error('后端进程意外加载了 torch：检查是否有 import 越界')
+
+    vp_modules = sorted(m for m in sys.modules if m == 'vp' or m.startswith('vp.'))
+    logger.info("'vp' in sys.modules = %s%s", bool(vp_modules),
+                ('  越界模块: %s' % vp_modules) if vp_modules else '')
+    if vp_modules:
+        logger.error('后端进程意外加载了 vp 包：两个服务应当零依赖，检查 import')
 
     logger.info('后端服务启动: %s:%d → http://127.0.0.1:%d',
                 settings.host, settings.port, settings.port)

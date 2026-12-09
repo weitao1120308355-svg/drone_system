@@ -16,9 +16,9 @@ from pathlib import Path
 from flask import Response, jsonify, redirect, request, send_from_directory
 from sqlalchemy import func
 
-from backend.adapters.llm import simple_markdown
-from backend.adapters.llm import extract_analysis_summary, parse_analyze_result
-from backend.adapters.logging import setup_logger
+from backend.core.markdown import simple_markdown
+from backend.core.markdown import extract_analysis_summary, parse_analyze_result
+from backend.core.logging import setup_logger
 
 logger = setup_logger(__name__)
 

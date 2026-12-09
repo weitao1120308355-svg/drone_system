@@ -9,7 +9,7 @@
         └── analyze_results.md                       VLM 回填后写
 
 数据库定位靠 image_path（正斜杠、固定 snapshots/ 前缀），
-回填时复用 vp/db/repo.py 的 update_event_analysis()，那边是按这个字符串找行的。
+回填时复用 backend/db/repo.py 的 update_event_analysis()，那边是按这个字符串找行的。
 """
 
 import os
@@ -18,11 +18,11 @@ from collections import OrderedDict
 
 import cv2
 
-from backend.adapters.logging import setup_logger
+from backend.core.logging import setup_logger
 
 logger = setup_logger(__name__)
 
-# 数据库里的路径前缀固定写 snapshots/：vp/db/repo.py 与 vp/db/inspections.py
+# 数据库里的路径前缀固定写 snapshots/：backend/db/repo.py 与 backend/db/inspections.py
 # 都按这五个字符找文件和行，跟着 BE_SNAPSHOT_DIR 改会让回填失效。
 DB_PATH_PREFIX = 'snapshots'
 

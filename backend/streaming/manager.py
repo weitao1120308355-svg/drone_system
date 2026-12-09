@@ -14,7 +14,7 @@ from datetime import datetime
 import httpx
 from sqlalchemy.exc import SQLAlchemyError
 
-from backend.adapters.logging import setup_logger
+from backend.core.logging import setup_logger
 
 from backend.streaming import telemetry
 from backend.algo.client import AlgoError
@@ -78,7 +78,7 @@ class JobManager:
 
     # ------------------------------------------------------------------ 起流
     def start(self, client_id, data):
-        # 延迟导入：vp.db 在 import 时就按 VP_DB_PATH 建引擎，必须等 create_app 设好变量
+        # 延迟导入：backend.db 在 import 时就按 VP_DB_PATH 建引擎，必须等 create_app 设好变量
         from backend.db.inspections import record_inspection_start
 
         data = data if isinstance(data, dict) else {}

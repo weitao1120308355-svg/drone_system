@@ -8,7 +8,7 @@ import os
 import subprocess
 import threading
 
-from backend.adapters.logging import setup_logger
+from backend.core.logging import setup_logger
 
 logger = setup_logger(__name__)
 

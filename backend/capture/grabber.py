@@ -23,7 +23,7 @@ from collections import deque
 
 import numpy as np
 
-from backend.adapters.logging import setup_logger
+from backend.core.logging import setup_logger
 
 logger = setup_logger(__name__)
 

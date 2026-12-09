@@ -1,7 +1,7 @@
 """后端服务配置。
 
 只读后端自己的 BE_* 变量，以及文档 4.2 里约定沿用的 VP_* 变量。
-不在这里 import 任何 vp 模块：vp.db 在 import 时就会按 VP_DB_PATH 建引擎，
+不在这里 import 任何 vp 模块：backend.db 在 import 时就会按 VP_DB_PATH 建引擎，
 必须先由 backend_main.py 把环境变量设好。
 """
 
@@ -137,8 +137,8 @@ class Settings:
         """不阻止启动、但值得打一条 ERROR 的配置问题。"""
         warnings = []
         if os.path.basename(os.path.normpath(self.snapshot_dir)) != 'snapshots':
-            # vp/db/repo.py 的 update_event_analysis() 用 snapshots/{sid}/{folder}/1.jpg
-            # 定位数据库行，vp/db/inspections.py 也按 snapshots/ 扫 .started_at，
+            # backend/db/repo.py 的 update_event_analysis() 用 snapshots/{sid}/{folder}/1.jpg
+            # 定位数据库行，backend/db/inspections.py 也按 snapshots/ 扫 .started_at，
             # 目录改名后 VLM 回填会找不到行。
             warnings.append(
                 'BE_SNAPSHOT_DIR=%s 不是 snapshots：数据库里的 image_path 仍按 '

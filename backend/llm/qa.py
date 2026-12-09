@@ -12,7 +12,7 @@ from sqlalchemy import case, func
 
 from backend.db import Event, SessionLocal
 from backend.db import qa_sessions
-from backend.adapters.logging import setup_logger
+from backend.core.logging import setup_logger
 
 logger = setup_logger()
 

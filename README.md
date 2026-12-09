@@ -485,7 +485,7 @@ python tests/test_backend.py
 
 ## 开发提示
 
-代码分三块：算法侧 `vp/`，后端侧 `backend/`，共享工具 `backend/adapters/`。
+代码分两块，**两个服务之间代码零依赖**：算法侧 `vp/`，后端侧 `backend/`。
 
 ### 入口
 
@@ -522,9 +522,20 @@ python tests/test_backend.py
 | `backend/analysis/worker.py` | 停流后调 `/v1/analyze` 并回填 |
 | `backend/db/` | 数据库（表结构、查询、巡检区间） |
 | `backend/llm/qa.py` | 历史数据问答 |
-| `backend/adapters/` | 唯一允许 `import vp.*` 的地方（logging / markdown / media） |
+| `backend/core/` | 后端自带的通用工具（logging / markdown / mediamtx / trans_video） |
 
-依赖方向单向：`api → streaming → {algo, capture, events, analysis} → db · llm → adapters → vp`。反方向不允许；接口层不写业务规则，业务层不 import flask。
+依赖方向单向：`api → streaming → {algo, capture, events, analysis} → db · llm → core`。反方向不允许；接口层不写业务规则，业务层不 import flask。
+
+两个服务互不 import，可以用两条命令自检（都应为空）：
+
+```bash
+grep -rn "from vp\|import vp" backend/ backend_main.py      # 后端不依赖 vp
+grep -rn "from backend\|import backend" vp/ algo_main.py   # vp 不依赖后端
+```
+
+后端启动时还会打印 `'vp' in sys.modules = False`——跑起来的后端进程里确实一个 vp 模块都没加载。
+
+`backend/core/` 里是四个通用工具，原来是 `vp` 的共享代码，现在各复制一份由后端维护：日志配置、Markdown 渲染与 VLM 输出解析、本机 MediaMTX 自启动、录像 SFTP 上传。复制是为了让 `backend/` 能整目录拷走独立运行；代价是 `markdown.py` 的解析规则若调整，需要和 `vp/llm/markdown.py` 同步修改。
 
 ## 部署检查清单
 

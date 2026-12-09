@@ -12,7 +12,7 @@ import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-from backend.adapters.logging import setup_logger
+from backend.core.logging import setup_logger
 logger = setup_logger()
 
 

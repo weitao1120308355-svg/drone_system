@@ -32,17 +32,18 @@
     │   └── inspections.py  巡检任务区间
     ├── llm/              问答（原 vp/llm/qa.py）
     │   └── qa.py           会话历史落库，依赖 backend.db
-    └── adapters/         对 vp 包的适配层（唯一允许 import vp.* 的地方）
-        ├── logging.py      转发 vp.logging_config
-        ├── llm.py          转发 vp.llm.markdown（VLM 输出解析）
-        └── media.py        转发 mediamtx 与录像上传
+    └── core/             后端自带的通用工具（原 vp 里的共享代码，已复制）
+        ├── logging.py      日志配置：轮转、按模块分文件
+        ├── markdown.py     Markdown→HTML、VLM 输出解析
+        ├── mediamtx.py     本地 MediaMTX 按需自启动
+        └── trans_video.py  录像 SFTP 上传
 
-依赖方向：api → streaming → {algo, capture, events, analysis} → db / llm → adapters → vp
+依赖方向：api → streaming → {algo, capture, events, analysis} → db / llm → core
 反方向一律不允许；接口层不写业务逻辑，业务层不 import flask。
 
-两条边界自检：
-    grep -rn "from vp\|import vp" backend/ | grep -v adapters/     # 应为空
-    grep -rn "from backend\|import backend" vp/                    # 应为空
+两个服务完全独立，代码层面零依赖——两条边界自检都应为空：
+    grep -rn "from vp\\|import vp" backend/ backend_main.py      # 后端不依赖 vp
+    grep -rn "from backend\\|import backend" vp/ algo_main.py   # vp 不依赖后端
 
 注意：子包不做 eager re-export，避免 `python -c "import backend"` 时
 把 flask / httpx / sqlalchemy 全部拉进来。需要什么就显式 import 什么。

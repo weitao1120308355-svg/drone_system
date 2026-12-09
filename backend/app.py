@@ -20,7 +20,7 @@ from backend.analysis.worker import AnalysisWorker
 from backend.algo.client import AlgoClient
 from backend.streaming.manager import JobManager
 from backend.api.ws_shim import WerkzeugWebSocketShim
-from backend.adapters.logging import setup_logger
+from backend.core.logging import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -29,12 +29,12 @@ logging.getLogger('werkzeug').setLevel(logging.ERROR)
 
 
 def create_app(settings):
-    # vp/db/database.py 在 import 时就按 VP_DB_PATH 建好引擎，必须先生效
+    # backend/db/database.py 在 import 时就按 VP_DB_PATH 建好引擎，必须先生效
     os.environ['VP_DB_PATH'] = settings.db_path
 
     # 本机流媒体服务（本地联调用）：VP_MEDIAMTX_AUTOSTART=1 才拉起，默认不动
-    from backend.adapters import media
-    media.ensure_mediamtx_started()
+    from backend.core import mediamtx
+    mediamtx.ensure_started()
 
     app = Flask(
         __name__,
