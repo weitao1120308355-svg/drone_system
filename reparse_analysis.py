@@ -10,7 +10,7 @@
 import os
 
 from vp.llm.markdown import parse_analyze_result
-from vp.db.repo import update_event_analysis
+from backend.db.repo import update_event_analysis
 
 
 def main():

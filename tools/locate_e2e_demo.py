@@ -2,11 +2,18 @@
 端到端演示（本地模拟，不依赖 GPU）：
   模拟遥测 → 像素 → pixel_to_world → 经纬度 → 写入 Event 表 → 读回
 
-运行：conda run -n yolox python -m vp.locate.e2e_demo
+运行：python tools/locate_e2e_demo.py
 （会往 events 表写一条 session_id='mock_e2e' 的记录，可手动删除）
+
+放在 tools/ 而不是 vp/ 的原因：这个脚本要用后端的数据库模块，
+留在 vp 里会让 vp 包反向依赖 backend，破坏分层。
 """
 
 import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from vp.locate.mock_telemetry import MockDroneTelemetry
 from vp.locate.geodetic import world_to_geo
@@ -33,7 +40,7 @@ def main():
     print("3) geo =", json.dumps(geo, ensure_ascii=False))
 
     # 3) 写入 Event 表（模拟 snapshot._record_event_to_db 的落库路径）
-    from vp.db import Event, SessionLocal
+    from backend.db import Event, SessionLocal
     e = Event(
         session_id="mock_e2e",
         trigger_id="e2e-1",

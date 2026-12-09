@@ -37,7 +37,7 @@ from backend.events.judge import EventHit, EventJudge                 # noqa: E4
 from backend.events.store import EventStore, build_txt_line           # noqa: E402
 from backend.streaming.job import map_items                           # noqa: E402
 from backend.streaming.manager import JobManager                      # noqa: E402
-from vp.db import init_db                                              # noqa: E402
+from backend.db import init_db                                              # noqa: E402
 
 
 def backend_settings():
@@ -447,7 +447,7 @@ class TestEventStore(unittest.TestCase):
         self.assertEqual(store.frame_id_of('sess-store', hit.event_name), 42)
 
         # 回填依赖 image_path 的固定格式：snapshots/{sid}/{folder}/1.jpg
-        from vp.db.repo import update_event_analysis
+        from backend.db.repo import update_event_analysis
 
         self.assertTrue(update_event_analysis('sess-store', hit.event_name,
                                               is_real=True, severity='高',

@@ -5,8 +5,8 @@ from datetime import datetime
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import defer
 
-from vp.db.database import SessionLocal
-from vp.db.models import QAHistory, QASession
+from backend.db.database import SessionLocal
+from backend.db.models import QAHistory, QASession
 
 
 MAX_SESSION_TURNS = 20

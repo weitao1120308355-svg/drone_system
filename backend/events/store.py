@@ -18,7 +18,6 @@ from collections import OrderedDict
 
 import cv2
 
-from backend.adapters import database as dbapi
 from backend.adapters.logging import setup_logger
 
 logger = setup_logger(__name__)
@@ -161,7 +160,7 @@ class EventStore:
         return attrs
 
     def _insert(self, hit):
-        Event = dbapi.event_model()
+        from backend.db import Event, SessionLocal
 
         item_info = hit.item_info
         try:
@@ -186,7 +185,7 @@ class EventStore:
             v_acc_m=geo.get('v_acc_m'),
         )
 
-        db = dbapi.session()
+        db = SessionLocal()
         try:
             db.add(row)
             db.commit()

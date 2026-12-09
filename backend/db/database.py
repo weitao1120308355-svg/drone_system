@@ -12,7 +12,7 @@ import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-from vp.logging_config import setup_logger
+from backend.adapters.logging import setup_logger
 logger = setup_logger()
 
 
@@ -44,9 +44,9 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 def init_db() -> None:
     """建表（已存在的表不会改动）。服务启动时调用一次。"""
     # 延迟导入 models，确保所有模型都注册到 Base.metadata
-    from vp.db import models  # noqa: F401
-    from vp.db.inspections import import_saved_inspection_starts
-    from vp.db.qa_sessions import migrate_qa_history
+    from backend.db import models  # noqa: F401
+    from backend.db.inspections import import_saved_inspection_starts
+    from backend.db.qa_sessions import migrate_qa_history
 
     Base.metadata.create_all(engine)
     migrate_qa_history(engine)

@@ -33,7 +33,7 @@ def main():
         logger.error('[配置] %s', exc)
         sys.exit(2)
 
-    # vp.db 在 import 时就建引擎，路径必须先落地
+    # backend.db 在 import 时就建引擎，路径必须先落地
     os.environ['VP_DB_PATH'] = settings.db_path
 
     # 4. 建应用，后台线程在 create_app 里启动

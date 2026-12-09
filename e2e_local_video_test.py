@@ -79,7 +79,7 @@ def _wrapped_w2g(world_xy, drone_info, *a, **kw):
 _geo.world_to_geo = _wrapped_w2g
 
 # ---- 建表（与 vp/web/app_factory.py:43-44 的真实启动路径一致）----
-from vp.db import init_db  # noqa: E402
+from backend.db import init_db  # noqa: E402
 init_db()
 
 from vp.streaming.service import StreamService  # noqa: E402
@@ -88,8 +88,8 @@ from vp.locate.mock_telemetry import MOCK_KEY  # noqa: E402
 
 def _count_events(cid):
     """(事件总行数, 其中经纬度非空的行数)"""
-    from vp.db.database import SessionLocal
-    from vp.db.models import Event
+    from backend.db.database import SessionLocal
+    from backend.db.models import Event
     db = SessionLocal()
     try:
         rows = db.query(Event).filter(Event.session_id == cid).all()
@@ -99,8 +99,8 @@ def _count_events(cid):
 
 
 def _print_db_summary(cid):
-    from vp.db.database import SessionLocal
-    from vp.db.models import Event
+    from backend.db.database import SessionLocal
+    from backend.db.models import Event
     db = SessionLocal()
     try:
         rows = db.query(Event).filter(Event.session_id == cid).order_by(Event.id).all()
@@ -198,8 +198,8 @@ def run_assertions(svc, cid):
         print("    (该片段没有成功映射的检测框，跳过样例断言)")
 
     # ---- [4] 落库验证 ----
-    from vp.db.database import SessionLocal
-    from vp.db.models import Event
+    from backend.db.database import SessionLocal
+    from backend.db.models import Event
     db = SessionLocal()
     rows = db.query(Event).filter(Event.session_id == cid).order_by(Event.id).all()
     with_geo = [r for r in rows if r.lat is not None and r.lon is not None]

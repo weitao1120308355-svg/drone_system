@@ -94,8 +94,9 @@ class StreamService:
         self.sink = None       # 输出通道，见 vp/streaming/sink.py
 
         if with_analyzer:
-            from vp.llm import LLM_Analyzer
-            self.analyzer = LLM_Analyzer()
+            # 旧单体的 LLM_Analyzer 已删除：事件分析与截图归后端（backend/analysis）。
+            # 参数保留只为兼容既有调用方，实际恒为 _NullAnalyzer。
+            self.analyzer = _NullAnalyzer()
         else:
             self.analyzer = _NullAnalyzer()
 
@@ -427,7 +428,7 @@ class StreamService:
 class _LazyStreamService:
     """延迟构造的全局单例。
 
-    旧单体 import 后第一次访问才真正建 StreamService（会加载 LLM_Analyzer）。
+    第一次访问才真正建 StreamService（旧单体已删除，现在只有算法服务在用）。
     算法服务虽然也 import 了 vp.streaming，但从不碰这个单例，
     所以不会在 API 进程里拉起一个用不到的 LLM 分析器线程。
     """

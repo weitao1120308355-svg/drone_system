@@ -55,7 +55,6 @@ _MODULE_LOG_FILES = {
     'vp.streaming': ('streaming', 'vp_streaming.log'),
     'vp.tracker': ('tracker', 'vp_tracker.log'),
     'vp.utils': ('utils', 'vp_utils.log'),
-    'vp.web': ('web', 'vp_web.log'),
     'vp.locate': ('locate', 'vp_locate.log'),   # mock 遥测/经纬度换算的独立日志
     'vp': ('.', 'vp_main.log'),
 }

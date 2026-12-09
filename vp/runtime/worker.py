@@ -128,7 +128,7 @@ class WorkerStreamService:
         else:
             self._remote = RemoteSocketIO(out_queue) if out_queue is not None else None
             self.sink = LegacySocketSink(lambda: self._remote)
-        # 旧代码路径仍会读 _socketio（如 SnapshotReasoner），算法服务下为 None
+        # 旧代码路径仍会读 _socketio（事件判定已归后端），算法服务下为 None
         self._socketio = self._remote
 
     def get_drone_info(self, client_id):

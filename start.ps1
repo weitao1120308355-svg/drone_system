@@ -73,11 +73,10 @@ Write-Host "Video transfer enabled: $($env:VP_VIDEO_TRANSFER_ENABLE)"
 Write-Host "Detect model: $($env:VP_DETECT_MODEL)"
 Write-Host "Segment model: $($env:VP_SEG_MODEL)"
 
-# If yolox is already activated, use current python directly.
-# Otherwise use conda run to launch in yolox.
-if ($env:CONDA_DEFAULT_ENV -eq $CondaEnv) {
-    python vp_main.py
-}
-else {
-    conda run --no-capture-output -n $CondaEnv python -u vp_main.py
-}
+# 旧单体 vp_main.py 已删除（2026-12-09），业务全部迁到 backend。
+# 请改用带服务参数的新脚本：
+#   .\start.local.ps1 -Algo      算法服务 8000
+#   .\start.local.ps1 -Backend   后端服务 8080（含前端）
+#   .\start.all.ps1              两个一起起
+Write-Host "旧单体 vp_main.py 已删除，请用 start.local.ps1 -Algo / -Backend，或 start.all.ps1" -ForegroundColor Yellow
+exit 1

@@ -12,7 +12,7 @@ from typing import Optional
 from sqlalchemy import Boolean, DateTime, Double, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from vp.db.database import Base
+from backend.db.database import Base
 
 
 class Event(Base):

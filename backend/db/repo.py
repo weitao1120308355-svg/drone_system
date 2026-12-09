@@ -5,9 +5,9 @@
 
 from sqlalchemy import func, select
 
-from vp.logging_config import setup_logger
-from vp.db.database import SessionLocal
-from vp.db.models import Event
+from backend.adapters.logging import setup_logger
+from backend.db.database import SessionLocal
+from backend.db.models import Event
 
 logger = setup_logger()
 

@@ -7,8 +7,8 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
 
-from vp.db.database import SessionLocal
-from vp.db.models import Event, InspectionRun
+from backend.db.database import SessionLocal
+from backend.db.models import Event, InspectionRun
 
 
 INSPECTION_START_FILE = '.started_at'

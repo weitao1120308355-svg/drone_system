@@ -77,7 +77,6 @@ from vp.processors import (
     Detect_Processor,
     Segment_Processor,
     OCR_Processor,
-    SnapshotReasoner,
 )
 from vp.utils import RollingAverage, f2w_matrix, location_judge, velocity_caculate
 
@@ -280,21 +279,9 @@ class VisionModel:
             stream_key=self.stream_key,
         )
 
-        # LLM 未使能时事件截图整体关闭：不判断事件、不生成快照
-        # 算法服务：enable_snapshot=False，整块事件判定/截图/入库都不参与
-        analyzer = getattr(self.stream_service, "analyzer", None)
-        snapshot_enable = bool(analyzer.enable) if analyzer is not None else False
-        if self.enable_snapshot:
-            self.snapshoter = SnapshotReasoner(
-                save_dir="snapshots",
-                video_width=self.video_width,
-                video_height=self.video_height,
-                client_id=client_id,
-                enable=snapshot_enable,
-                socketio=getattr(self.stream_service, '_socketio', None),
-            )
-        else:
-            self.snapshoter = None
+        # 事件判定与截图已归后端（backend/events），流水线不再持有 SnapshotReasoner。
+        # 保留 self.snapshoter 属性并恒为 None，下面运行时的判断仍然成立。
+        self.snapshoter = None
 
         self.world_xyt_history = defaultdict(list)
         self.pixel_xy_history = defaultdict(list)

@@ -10,9 +10,9 @@ from typing import Generator, Iterator, Optional
 
 from sqlalchemy import case, func
 
-from vp.db import Event, SessionLocal
-from vp.db import qa_sessions
-from vp.logging_config import setup_logger
+from backend.db import Event, SessionLocal
+from backend.db import qa_sessions
+from backend.adapters.logging import setup_logger
 
 logger = setup_logger()
 

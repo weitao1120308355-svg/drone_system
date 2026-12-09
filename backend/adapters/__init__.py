@@ -1,26 +1,30 @@
 """vp 包的适配层：后端唯一允许出现 `vp.*` 的地方。
 
-后端和算法服务共用一个仓库，但两者的职责完全不同：
-算法只推理，后端只管业务。为了让这条边界在代码里也看得见，
-后端对 `vp` 的所有调用都收口在这一层，上层模块只 import 这里的函数。
+2026-12-09 边界重划之后，后端已经拥有自己的数据库与问答实现：
+
+    backend/db/       原 vp/db，数据库归后端维护
+    backend/llm/qa.py 原 vp/llm/qa.py，问答是后端功能
+
+所以这一层只剩三样**两边共用**的东西，都不是业务代码：
 
     backend/adapters/
-    ├── logging.py    转发 vp.logging_config（唯一在模块级导入 vp 的例外）
-    ├── database.py   转发 vp.db / vp.db.repo / vp.db.inspections（全部延迟导入）
-    ├── llm.py        转发 vp.llm.markdown（纯文本处理，模块级导入）
-    ├── qa.py         转发 vp.llm.qa（延迟导入，避免启动就拉 LangChain）
-    └── media.py      转发 vp.runtime.mediamtx / vp.streaming.trans_video（延迟导入）
+    ├── logging.py  转发 vp.logging_config（日志配置，算法侧也用）
+    ├── llm.py      转发 vp.llm.markdown（VLM 输出解析规则，算法 client 也要用）
+    └── media.py    转发 vp.runtime.mediamtx / vp.streaming.trans_video（媒体运行时）
+
+为什么不把这三个也搬走：
+
+- `logging_config`：算法服务和后端都要按模块分日志文件，复制会变成两份配置。
+- `markdown`：算法服务的 `client.py` 要用 `parse_analyze_result` 构造 `/v1/analyze`
+  的响应体，属于接口契约的一部分；后端解析同一份返回，所以两边共用。
+- `mediamtx` / `trans_video`：算法侧的 `worker.py`、`service.py` 也在用。
 
 两条硬规矩：
 
 1. `backend/` 下除本包以外，任何文件都不许出现 `from vp` 或 `import vp`。
-   可以用 `grep -rn "from vp\\|import vp" backend/ | grep -v adapters/` 自检。
-2. 涉及 `vp.db` 的函数必须函数内延迟导入：`vp/db/database.py` 在 import 时就按
-   `VP_DB_PATH` 建 SQLAlchemy 引擎，模块级导入会让"先 import 后设环境变量"的
-   调用方拿到错误的库文件。
-
-将来把后端拆成独立部署单元时，只需要重写这一层（换成 HTTP 客户端或独立包），
-上层 14 个业务模块一行都不用动。
+   自检：`grep -rn "from vp\\|import vp" backend/ | grep -v adapters/`
+2. `vp/` 下不许出现 `from backend`（依赖方向不能反）。演示脚本已移到 `tools/`。
+   自检：`grep -rn "from backend\\|import backend" vp/`
 """
 
-__all__ = ['database', 'llm', 'logging', 'media', 'qa']
+__all__ = ['llm', 'logging', 'media']

@@ -1,12 +1,12 @@
 """
 一次性迁移：给旧库的 events 表补经纬度 5 列（幂等，可重复执行）。
 新库无需执行（create_all 直接建出完整表结构）。
-运行：python -m vp.db.migrate_geo
+运行：python -m backend.db.migrate_geo
 """
 
 from sqlalchemy import inspect, text
 
-from vp.db.database import engine
+from backend.db.database import engine
 
 # SQLite 里 DOUBLE/FLOAT 都落成 8 字节 REAL，此处 DOUBLE 与 models.py 的 Double 类型保持一致
 _NEW_COLS = [
