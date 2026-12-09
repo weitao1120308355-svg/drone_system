@@ -15,7 +15,7 @@
 - Socket.IO 控制开始/停止巡检
 - YOLO 目标检测 + ByteTrack 跟踪，可选分割与 OCR
 - 事件判定与截图保存到 `snapshots/`
-- 处理后视频保存到 `video_results/`
+- 巡检录像由后端从 MediaMTX 拉流保存到 `video_results/`（算法侧不写视频文件）
 - 基于本地 Ollama VLM 的事件分析与巡检总结
 - 历史事件管理、巡检任务区间、历史数据问答
 
@@ -437,52 +437,32 @@ Start-Sleep 5
 
 **⚠️ 升级或重装 Ollama 会覆盖 `lib/ollama`、恢复子目录结构，需要再执行一次上面的平铺步骤。**
 
-### 12. 输出视频为空 / 无法播放（OpenH264 加载失败）
+### 12. 录像文件为空 / 无法播放
 
-**症状**：程序看似正常结束、日志打出 `视频写入完成`，但 `video_results/` 里的 mp4 是 0 KB 或损坏；启动日志里能看到：
+**症状**：巡检结束后 `backend_service/video_results/` 里的 mp4 是 0 KB，或时长明显短于实际巡检时间。
 
-```text
-Failed to load OpenH264 library: openh264-1.8.0-win64.dll
-    Please check environment and/or download library: https://github.com/cisco/openh264/releases
+**根因**：录像由后端用 `ffmpeg -c:v copy` 从 MediaMTX 拉流转封装（`backend_service/backend/capture/recorder.py`），算法侧不写视频文件。所以问题只会出在后端这一段：
 
-[libopenh264 @ ...] Incorrect library version loaded
-[ERROR:0@0.020] global cap_ffmpeg_impl.hpp:3264 open Could not open codec libopenh264, error: Unspecified error (-22)
-[ERROR:0@0.020] global cap_ffmpeg_impl.hpp:3281 open VIDEOIO/FFMPEG: Failed to initialize VideoWriter
+1. `ffmpeg` 不在 PATH，且没有配置 `BE_FFMPEG_BIN`；
+2. MediaMTX 里没有 `live/{job_id}` 这条推流，或拉流时流已经结束（录像器在 HLS 可读之后才启动，前几秒本来就不在文件里）；
+3. 后端连 MediaMTX 的地址不对（`BE_MEDIAMTX_RTSP`）。
+
+**排查**：
+
+```powershell
+# 1. ffmpeg 是否可用
+ffmpeg -version
+
+# 2. 巡检进行中，看推流是否还在
+ffplay -rtsp_transport tcp rtsp://127.0.0.1:8554/live/<job_id>
+
+# 3. 后端日志里的录像器输出
+Get-Content backend_service\logs\backend.log -Tail 50 | Select-String "录像|ffmpeg|recorder"
 ```
 
-**根因**：`algo_service/vp/streaming/vision_model.py` 用 `cv2.VideoWriter_fourcc(*'avc1')`（H.264）编码 mp4。OpenCV Python 在 Windows 下的 H.264 编码依赖 Cisco 的 `openh264-<version>-win64.dll`，pip 安装 `opencv-python` 时**不会**自带这个 dll——因专利授权原因，Cisco 要求运行时自行下载。opencv-python 4.11.0 锁定的文件名是 `openh264-1.8.0-win64.dll`。
+录像比实时画面滞后 1～2 秒、且从关键帧开始，属正常现象（`-c:v copy` 不重新编码）。
 
-注意：`VideoWriter.isOpened()` 在缺 dll 时仍会返回 `True`，之后每一帧 `write()` 静默丢弃，看不到运行时报错，只能靠启动日志和最终文件大小发现。
-
-**修复：下载 Cisco 官方 dll，放到 python.exe 同级目录**
-
-1. 从 Cisco 官方 CDN 下载（GitHub releases 也是重定向到这里，国内网络更稳）：
-
-   ```
-   http://ciscobinary.openh264.org/openh264-1.8.0-win64.dll.bz2
-   ```
-
-2. 解压得到 `openh264-1.8.0-win64.dll`（约 825 KB）。
-
-3. 放到 **python.exe 同级目录**（Windows LoadLibrary 最优先扫描的位置）。假设 conda 环境是 `minimind`、位于 `D:\anaconda3\envs\minimind\`：
-
-   ```powershell
-   Copy-Item .\openh264-1.8.0-win64.dll D:\anaconda3\envs\minimind\
-   ```
-
-   ⚠️ 放到 `site-packages\cv2\` 目录**无效**（Python 3.8+ DLL 加载策略收紧，那个目录不在搜索路径上）。也可以放到 `C:\Windows\System32\`，但会污染系统，不推荐。
-
-4. 验证：
-
-   ```powershell
-   python -c "import cv2, numpy as np; w = cv2.VideoWriter('probe.mp4', cv2.VideoWriter_fourcc(*'avc1'), 30, (320,240)); w.write(np.zeros((240,320,3),dtype=np.uint8)); w.release()"
-   ```
-
-   看到 `OpenH264 Video Codec provided by Cisco Systems, Inc.`（且不再出现 `Failed to load`）就算修好。
-
-**如果不想折腾 dll**：把 [algo_service/vp/streaming/vision_model.py](algo_service/vp/streaming/vision_model.py) 里的 `fourcc = cv2.VideoWriter_fourcc(*'avc1')` 改成 `*'mp4v'` 也能立刻跑通，代价是文件体积略大、部分播放器兼容性稍差。
-
-**opencv-python 版本对应的 openh264 版本**：需要哪个版本以启动日志中报错的文件名为准（如 `openh264-2.3.1-win64.dll` 就下 2.3.1）。
+**不再需要 `openh264-1.8.0-win64.dll`**：算法侧已经不用 `cv2.VideoWriter` 编码 mp4，后端走 ffmpeg 转封装，不会经过 OpenCV 的 H.264 编码器。
 
 ### 13. 跑单元测试报 `No module named tests.test_backend`
 

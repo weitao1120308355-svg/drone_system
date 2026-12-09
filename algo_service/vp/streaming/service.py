@@ -44,39 +44,6 @@ class _NullAnalyzer:
         pass
 
 
-# video_results 中最多保留的视频数量，超过时自动删除最早保存的
-MAX_VIDEOS_IN_RESULTS = 50
-
-
-def cleanup_video_results(local_save_dir, max_videos=MAX_VIDEOS_IN_RESULTS):
-    """
-    当视频目录下保存的视频超过 max_videos 个时，按保存时间从最早开始删除，直到不再超限。
-    """
-    try:
-        files = [f for f in os.listdir(local_save_dir) if f.lower().endswith('mp4')]
-    except OSError as e:
-        logger.error("读取视频目录失败 %s: %s", local_save_dir, e)
-        return
-
-    if len(files) <= max_videos:
-        return
-
-    paths = [os.path.join(local_save_dir, f) for f in files]
-    try:
-        paths.sort(key=lambda p: os.path.getmtime(p))  # 最早的在前
-    except OSError as e:
-        logger.error("获取视频保存时间失败: %s", e)
-        return
-
-    to_delete = paths[:len(paths) - max_videos]
-    for p in to_delete:
-        try:
-            os.remove(p)
-            logger.info("视频数量超过 %d 个，已删除最早保存的视频: %s", max_videos, p)
-        except OSError as e:
-            logger.error("删除旧视频失败 %s: %s", p, e)
-
-
 class StreamService:
     def __init__(self, with_analyzer=True, algo_mode=False):
         self.active_streams = {}
@@ -266,8 +233,6 @@ class StreamService:
             self._stream_meta.pop(cid, None)
 
         if not self.algo_mode:
-            # 本段视频保存完成后清理: 视频超过 50 个时删除最早保存的
-            cleanup_video_results(os.getenv('VP_VIDEO_RESULTS_DIR', 'video_results'))
             self.analyzer.add_client(cid)
             self.analyzer.active_streams_num = len(self.active_streams)
         elif self.sink is not None:
@@ -311,10 +276,6 @@ class StreamService:
 
         video_id = data.get('jobId') or 'None'
 
-        local_save_dir = os.getenv('VP_VIDEO_RESULTS_DIR', "video_results")
-        os.makedirs(local_save_dir, exist_ok=True)
-        local_video_path = os.path.join(local_save_dir, video_id + '.mp4')
-
         task_name = task_name or "交安设施巡查变焦-8倍"
         try:
             zoom_factor = int(task_name[-2])
@@ -325,16 +286,14 @@ class StreamService:
             'client_id': client_id,
             'job_id': video_id,
             'rtsp_url': rtsp_url,
-            'local_video_path': local_video_path,
             'task_name': task_name,
             'height_bias': height_bias,
             'device_id': device_id,
             'zoom_factor': zoom_factor,
             'ocr': True,
             'start_time': time.time(),
-            # 旧单体：保持录像 + 事件截图 + 本地 HLS 路径
+            # 算法侧不录像（录像归后端），只推流
             'enable_snapshot': True,
-            'enable_local_video': True,
         }
         started = self.start_stream(params)
         if started is None:

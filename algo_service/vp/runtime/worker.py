@@ -178,8 +178,6 @@ def register_stream(service, params):
 
 
 def _handle_start(service, params, threads_map):
-    from vp.streaming.service import cleanup_video_results
-
     cid = params['client_id']
     st = service.active_streams.get(cid)
     if st is None:
@@ -199,12 +197,6 @@ def _handle_start(service, params, threads_map):
         for t in threads:
             t.join()
         service.active_streams.pop(cid, None)
-        if service.output_mode == 'legacy':
-            # 本地录像清理只属于旧单体；算法服务不落本地视频
-            try:
-                cleanup_video_results(os.getenv('VP_VIDEO_RESULTS_DIR', "video_results"))
-            except Exception as e:
-                logger.error("清理历史视频失败: %s", e)
         threads_map.pop(cid, None)
         service.notify('stream_done', client_id=cid)
         logger.info("[worker %s] 流 %s 正常退出", params.get('worker_idx'), cid)

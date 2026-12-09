@@ -74,7 +74,6 @@ def main():
     os.environ['VP_DETECT_CLASSES'] = '0-10'
     # 与线上一致：worker 会按这个值分摊 cv2/torch 线程数,不设会按单进程算,压测结果会失真
     os.environ['VP_WORKER_PROCS'] = str(args.workers)
-    os.environ.setdefault('VP_VIDEO_RESULTS_DIR', 'video_results')
 
     from vp.runtime.pool import WorkerPool
 
@@ -90,7 +89,6 @@ def main():
         pool.start_stream({
             'client_id': cid,
             'rtsp_url': args.video,
-            'local_video_path': os.path.join('video_results', f'pool_{cid}.mp4'),
             'task_name': '交安设施巡查变焦-8倍',
             'height_bias': 12,
             'device_id': 'pool',

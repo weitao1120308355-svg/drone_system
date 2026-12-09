@@ -223,7 +223,6 @@ class AlgoService:
             'start_time': time.time(),
             # 算法服务三不做：不截图判断事件、不写本地视频、不落库
             'enable_snapshot': False,
-            'enable_local_video': False,
             'encode_fps': self.settings.stream_fps,
         }
 

@@ -2,10 +2,8 @@
 
 与线上的差别（每条都写在这里,避免数据被误读）：
   1. 帧源是本地 720p 文件,按 30fps 节奏读（线上是 RTSP 实时流）；
-  2. 推流（AsyncStreamEncoder / socketio / HLS）仍是空实现；
-  3. 写盘是真实的：真跑 AsyncVideoWriter + 后台编码线程,只是把 fourcc
-     从 'avc1'(openh264) 换成 'mp4v'(ffmpeg mpeg4)——本机没装 openh264,
-     avc1 打不开,会变成"零成本空写"。两者都是纯软件编码,开销同量级；
+  2. 推流（AsyncStreamEncoder / socketio / HLS）是空实现；
+  3. 不写盘：算法服务本来就不落本地视频（录像归后端），压测口径与线上一致；
   4. OCR 是真实的：真跑 OCR_Processor + PaddleOCR,只在本机 paddle 是
      CPU 版本,device='gpu' 会被降级成 CPU（线上是 GPU 推理）。
 
@@ -14,10 +12,8 @@
 """
 
 import argparse
-import glob
 import logging
 import os
-import shutil
 import sys
 import threading
 import time
@@ -30,7 +26,6 @@ import cv2
 import psutil
 
 import vp.streaming.vision_model as VM
-from vp.io.async_writer import AsyncVideoWriter as _RealWriter
 from vp.utils.perf_stats import PerfSampler
 
 
@@ -46,21 +41,7 @@ def _stdout_logger(tag):
     return lg
 
 
-# --------------------------------------------------------------- 真实写盘（换编码器）
-class BenchVideoWriter(_RealWriter):
-    """真写盘,只把 fourcc 换成本机可用的 mp4v。"""
-
-    def __init__(self, filename, fourcc, fps, frame_size, max_queue_size=30):
-        os.makedirs(os.path.dirname(filename) or ".", exist_ok=True)
-        super().__init__(
-            filename,
-            cv2.VideoWriter_fourcc(*"mp4v"),
-            fps,
-            frame_size,
-            max_queue_size,
-        )
-
-
+# --------------------------------------------------------------- 推流空实现
 class _NullEncoder:
     """推流保持空实现：本机没有 socketio/前端,硬跑只会测到网络超时。"""
 
@@ -77,7 +58,6 @@ class _NullEncoder:
         pass
 
 
-VM.AsyncVideoWriter = BenchVideoWriter
 VM.AsyncStreamEncoder = _NullEncoder
 
 
@@ -208,23 +188,9 @@ class PacedVisionModel(VM.VisionModel):
                 time.sleep(0.1)
 
 
-def prepare_out_dir(out_dir):
-    """每个点位只留最后一次推理结果：跑之前把上一次的产物清掉。"""
-    os.makedirs(out_dir, exist_ok=True)
-    removed = 0
-    for path in glob.glob(os.path.join(out_dir, "bench*.mp4")):
-        try:
-            os.remove(path)
-            removed += 1
-        except OSError:
-            pass
-    return removed
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--videos", default=r"E:/原始视频素材/5点位测试视频_720p")
-    ap.add_argument("--out-dir", default=r"E:/原始视频素材/5点位测试视频_result")
     ap.add_argument("--duration", type=float, default=180.0)
     ap.add_argument("--task", default="交安设施巡查变焦-8倍")
     ap.add_argument("--model", default=r"model_bin/yolo12l_20261014.pt")
@@ -233,7 +199,6 @@ def main():
     ap.add_argument("--max-draw", type=int, default=10)
     ap.add_argument("--max-label", type=int, default=10)
     ap.add_argument("--no-ocr", action="store_true", help="关掉 OCR（默认开,与线上一致）")
-    ap.add_argument("--no-write", action="store_true", help="关掉写盘（默认开,与线上一致）")
     args = ap.parse_args()
 
     os.environ["VP_PERF_INTERVAL"] = "0"
@@ -253,14 +218,11 @@ def main():
     if args.streams:
         files = files[: args.streams]
 
-    write_on = not args.no_write
     ocr_on = not args.no_ocr
-    removed = prepare_out_dir(args.out_dir) if write_on else 0
 
     print(f"视频源: {len(files)} 路 @ {os.path.basename(args.videos)}, 时长 {args.duration:.0f}s")
     print(f"模型: {os.path.basename(args.model)} | 渲染 {args.render} | 框 {args.max_draw} / 文字 {args.max_label}")
-    print(f"OCR: {'开' if ocr_on else '关'} | 写盘: {'开 -> ' + args.out_dir if write_on else '关'}"
-          f"{f' (已清理上次 {removed} 个产物)' if removed else ''}")
+    print(f"OCR: {'开' if ocr_on else '关'} | 写盘: 关（算法侧不录像）")
     print("-" * 110)
 
     service = FakeService()
@@ -271,7 +233,6 @@ def main():
         models.append(
             PacedVisionModel(
                 source_path=path,
-                local_video_path=os.path.join(args.out_dir, f"bench{i}.mp4") if write_on else "",
                 client_id=cid,
                 task_name=args.task,
                 stream_service=service,
@@ -321,12 +282,6 @@ def main():
     for m in models:
         m.stats.flush()
 
-    if write_on:
-        print("-" * 110)
-        for i in range(len(files)):
-            p = os.path.join(args.out_dir, f"bench{i}.mp4")
-            size = os.path.getsize(p) / 1024 / 1024 if os.path.exists(p) else 0
-            print(f"  bench{i}.mp4  {size:7.1f} MB")
     print(f"压测结束: {len(files)} 路, 理论输入 {len(files) * 29.97 * elapsed:.0f} 帧")
     return 0
 

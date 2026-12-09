@@ -15,8 +15,10 @@ def build_vision_model(params, service):
 
     输入 params（键均为可选，除 rtsp_url/client_id）：rtsp_url、client_id、job_id、
         stream_key、zoom_factor、height_bias、device_id、ocr、task_name、
-        local_video_path、enable_snapshot、enable_local_video、encode_fps、height…
+        enable_snapshot、encode_fps、height…
     输出：VisionModel 实例（未启动，调用方负责 vm() 开线程）。
+
+    注意：算法不写本地视频，录像由后端负责，故这里没有 local_video_path。
     """
     from vp.streaming.vision_model import VisionModel
 
@@ -32,7 +34,6 @@ def build_vision_model(params, service):
 
     return VisionModel(
         source_path=params['rtsp_url'],
-        local_video_path=params.get('local_video_path'),
         client_id=params['client_id'],
         task_name=task_name,
         stream_service=service,
@@ -45,7 +46,6 @@ def build_vision_model(params, service):
         device_id=params.get('device_id', '001'),
         job_id=params.get('job_id'),
         enable_snapshot=params.get('enable_snapshot', True),
-        enable_local_video=params.get('enable_local_video', True),
         stream_key=params.get('stream_key'),
         encode_fps=params.get('encode_fps'),
     )

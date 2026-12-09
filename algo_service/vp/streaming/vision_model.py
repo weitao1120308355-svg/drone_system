@@ -22,7 +22,7 @@ import torch
 from ultralytics.data.augment import LetterBox
 from ultralytics.utils.plotting import Annotator, colors
 
-from vp.io import AsyncVideoWriter, M_Annotator, AsyncStreamEncoder, FastAnnotator
+from vp.io import M_Annotator, AsyncStreamEncoder, FastAnnotator
 from vp.logging_config import setup_logger
 logger = setup_logger()
 
@@ -148,7 +148,6 @@ class VisionModel:
     def __init__(
         self,
         source_path,
-        local_video_path,
         client_id,
         task_name,
         stream_service,  # 传入 stream_service 避免循环导入
@@ -167,7 +166,6 @@ class VisionModel:
         max_label_targets=10,   # 其中最多给多少个目标画文字标牌（框照画,只是不带文字）
         # ---- 算法服务用：默认值保持旧单体的行为 ----
         enable_snapshot=True,      # False 时不判断事件、不截图、不入库
-        enable_local_video=True,   # False 时不写本地 mp4
         stream_key=None,           # 推流路径；None 时退化为 live/{client_id}/{device_id}
         encode_fps=None,           # 编码帧率；None 时用视频源 fps
     ):
@@ -175,7 +173,6 @@ class VisionModel:
         self.img_dir = os.path.join(self.img_root, client_id)
         self.device_id = device_id
         self.enable_snapshot = bool(enable_snapshot)
-        self.enable_local_video = bool(enable_local_video)
         self.stream_key = stream_key
         self.encode_fps = encode_fps
         self.job_id = job_id  # 新增（测试服务器对接）：本次任务的 job 编号
@@ -217,7 +214,6 @@ class VisionModel:
         self.zoom_factor = zoom_factor
         self.height_bias = height_bias
         self.avg_speed = 0
-        self.local_video_path = local_video_path
         self.pil = pil
 
         self.fps_monitor = RollingAverage(fps)
@@ -254,20 +250,7 @@ class VisionModel:
         self.video_width = w if w > 0 else 1920
         self.video_height = h if h > 0 else 1080
 
-        fourcc = cv2.VideoWriter_fourcc(*'avc1')
-        write_fps = self._get_mapping_fps()
-        # 算法服务不写本地视频（不录像），enable_local_video=False 时完全不构造写盘器
-        if self.enable_local_video and local_video_path:
-            self.async_writer = AsyncVideoWriter(
-                local_video_path,
-                fourcc,
-                write_fps,
-                (self.video_width, self.video_height),
-                max_queue_size=1000,
-            )
-        else:
-            self.async_writer = None
-
+        # 算法服务不写本地视频：录像由后端从 MediaMTX 拉流完成，这里只推流。
         self.async_encoder = AsyncStreamEncoder(
             client_id,
             self.stream_service,
@@ -600,12 +583,6 @@ class VisionModel:
                     if self.simu_debug:
                         items_info = self._get_fake_items_info(30)
 
-                    if self.async_writer is not None:
-                        video_write_start = time.time()
-                        self.async_writer.write_frame(processed_frame)
-                        video_write_dur = (time.time() - video_write_start) * 1e3
-                        logger.debug("video write: %.2f ms", video_write_dur)
-
                     post_process_fps = 1 / ((time.time() + 0.001) - last_update_time)
                     total_post_process_frame += post_process_fps
                     post_process_loops += 1
@@ -642,9 +619,7 @@ class VisionModel:
                 logger.error("Post Process Thread Error: %s", e)
                 time.sleep(0.1)
 
-        # 线程退出前, 停止异步写入和编码器
-        if getattr(self, 'async_writer', None) is not None:
-            self.async_writer.stop()
+        # 线程退出前, 停止编码器与截图器
         if hasattr(self, 'async_encoder'):
             self.async_encoder.stop()
         if getattr(self, 'snapshoter', None) is not None:
