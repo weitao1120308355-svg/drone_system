@@ -14,7 +14,8 @@ from datetime import datetime
 import httpx
 from sqlalchemy.exc import SQLAlchemyError
 
-from vp.logging_config import setup_logger
+from backend.adapters import database as dbapi
+from backend.adapters.logging import setup_logger
 
 from backend.streaming import telemetry
 from backend.algo.client import AlgoError
@@ -78,9 +79,6 @@ class JobManager:
 
     # ------------------------------------------------------------------ 起流
     def start(self, client_id, data):
-        # 延迟导入：vp.db 在 import 时就按 VP_DB_PATH 建引擎，必须等 create_app 设好变量
-        from vp.db.inspections import record_inspection_start
-
         data = data if isinstance(data, dict) else {}
         settings = self._settings
 
@@ -111,7 +109,7 @@ class JobManager:
         started_at_str = started_at.strftime('%Y-%m-%d_%H-%M-%S-%f')
         self._write_start_marker(client_id, started_at_str)
         try:
-            record_inspection_start(client_id, started_at, task_name)
+            dbapi.record_inspection_start(client_id, started_at, task_name)
         except SQLAlchemyError as exc:
             logger.warning('[%s] 无法记录巡检任务: %s', client_id, exc)
 
@@ -443,12 +441,12 @@ class JobManager:
             return DEFAULT_ZOOM_FACTOR
 
     def _write_start_marker(self, client_id, started_at_str):
-        from vp.db.inspections import INSPECTION_START_FILE
+        start_file = dbapi.inspection_start_file()
 
         session_dir = self._settings.snapshot_path(client_id)
         try:
             os.makedirs(session_dir, exist_ok=True)
-            with open(os.path.join(session_dir, INSPECTION_START_FILE), 'w',
+            with open(os.path.join(session_dir, start_file), 'w',
                       encoding='ascii') as handle:
                 handle.write(started_at_str)
         except OSError as exc:

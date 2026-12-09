@@ -11,7 +11,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
 
-from vp.logging_config import setup_logger
+from backend.adapters.logging import setup_logger
 
 logger = setup_logger(__name__)
 

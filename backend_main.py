@@ -13,7 +13,7 @@ import sys
 
 def main():
     # 1. 日志先切到 logs/backend.log，再导入其他模块（之后的 logger 都跟这个文件）
-    from vp.logging_config import configure_process_logging, setup_logger
+    from backend.adapters.logging import configure_process_logging, setup_logger
 
     configure_process_logging('backend')
     logger = setup_logger('backend')

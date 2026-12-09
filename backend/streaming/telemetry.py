@@ -8,7 +8,7 @@ stream_service.active_streams[client_id] 的字典结构，后端没有那个结
 import math
 import time
 
-from vp.logging_config import setup_logger
+from backend.adapters.logging import setup_logger
 
 logger = setup_logger(__name__)
 

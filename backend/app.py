@@ -3,7 +3,8 @@
 从 vp/web/app_factory.py 整体搬，改动只有三处（文档 5.2）：
 1. 不再 set_socketio(stream_service)，改为创建 JobManager / AlgoClient / AnalysisWorker；
 2. atexit 从 stream_service.shutdown 改为 job_manager.shutdown_all；
-3. init_db() 保留，但数据库路径在 import vp.db 之前由 VP_DB_PATH 决定。
+3. init_db() 保留，但数据库路径必须在 adapters.database 真正导入 vp.db 之前
+   由 VP_DB_PATH 决定（见 create_app 第一行）。
 
 必须原样保留：静态目录指向 frontend/、Cache-Control: no-store、
 SocketIO(threading, cors=*)、werkzeug websocket 垫片。
@@ -20,7 +21,9 @@ from backend.analysis.worker import AnalysisWorker
 from backend.algo.client import AlgoClient
 from backend.streaming.manager import JobManager
 from backend.api.ws_shim import WerkzeugWebSocketShim
-from vp.logging_config import setup_logger
+from backend.adapters import database as dbapi
+from backend.adapters import media
+from backend.adapters.logging import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -33,8 +36,7 @@ def create_app(settings):
     os.environ['VP_DB_PATH'] = settings.db_path
 
     # 本机流媒体服务（本地联调用）：VP_MEDIAMTX_AUTOSTART=1 才拉起，默认不动
-    from vp.runtime import mediamtx
-    mediamtx.ensure_started()
+    media.ensure_mediamtx_started()
 
     app = Flask(
         __name__,
@@ -70,8 +72,7 @@ def create_app(settings):
     app.wsgi_app = WerkzeugWebSocketShim(app.wsgi_app)
 
     # ---- 数据库（建表，已存在的表不受影响） ----
-    from vp.db import init_db
-    init_db()
+    dbapi.init_db()
 
     # ---- 后台线程 ----
     algo.start()

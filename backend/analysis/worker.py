@@ -11,8 +11,9 @@ import queue
 import threading
 import time
 
-from vp.llm.markdown import event_folder_order, extract_info, parse_analyze_result
-from vp.logging_config import setup_logger
+from backend.adapters import database as dbapi
+from backend.adapters import llm
+from backend.adapters.logging import setup_logger
 
 from backend.algo.client import AlgoError
 
@@ -70,9 +71,7 @@ class AnalysisWorker:
                 logger.exception('分析 session=%s 失败: %s', client_id, exc)
 
     def _analyze_client(self, client_id):
-        from vp.db.repo import pending_event_folders
-
-        pending = pending_event_folders(client_id)
+        pending = dbapi.pending_event_folders(client_id)
         if not pending:
             logger.info('session=%s 没有待分析事件', client_id)
             return
@@ -85,7 +84,7 @@ class AnalysisWorker:
             logger.error('读取事件目录失败 %s: %s', session_dir, exc)
             return
 
-        names.sort(key=event_folder_order, reverse=True)
+        names.sort(key=llm.event_folder_order, reverse=True)
         logger.info('session=%s 待分析事件 %d 个', client_id, len(names))
         for name in names:
             if self._stop.is_set():
@@ -93,7 +92,7 @@ class AnalysisWorker:
             self._analyze_one(client_id, os.path.join(session_dir, name), name)
 
     def _analyze_one(self, client_id, event_dir, folder):
-        item_id, class_name = extract_info(folder)
+        item_id, class_name = llm.extract_info(folder)
         if not class_name:
             logger.warning('无法从事件目录名提取类别，跳过: %s', folder)
             return
@@ -154,11 +153,9 @@ class AnalysisWorker:
             'severity': body.get('severity'),
         }
         if all(value is None for value in fields.values()):
-            fields = parse_analyze_result(raw)
+            fields = llm.parse_analyze_result(raw)
 
-        from vp.db.repo import update_event_analysis
-
-        if update_event_analysis(client_id, folder, analyze_result=raw, **fields):
+        if dbapi.update_event_analysis(client_id, folder, analyze_result=raw, **fields):
             self._emit_done(client_id, folder)
 
     # ------------------------------------------------------------------ 工具

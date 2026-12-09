@@ -16,9 +16,9 @@ from pathlib import Path
 from flask import Response, jsonify, redirect, request, send_from_directory
 from sqlalchemy import func
 
-from vp.llm import simple_markdown
-from vp.llm.markdown import extract_analysis_summary, parse_analyze_result
-from vp.logging_config import setup_logger
+from backend.adapters import database as dbapi
+from backend.adapters import llm, qa
+from backend.adapters.logging import setup_logger
 
 logger = setup_logger(__name__)
 
@@ -27,7 +27,7 @@ def _event_payload(event):
     """事件管理和单条事件卡片共用的字段。"""
     severity = event.severity
     if not severity and event.analyze_result:
-        severity = parse_analyze_result(event.analyze_result)['severity']
+        severity = llm.parse_analyze_result(event.analyze_result)['severity']
     return {
         'id': event.id,
         'session_id': event.session_id,
@@ -42,7 +42,7 @@ def _event_payload(event):
         'lon': event.lon,
         'alt_m': event.alt_m,
         'h_acc_m': event.h_acc_m,
-        'summary': extract_analysis_summary(event.analyze_result),
+        'summary': llm.extract_analysis_summary(event.analyze_result),
         'attributes': event.attributes or {},
         'image_path': event.image_path,
         'analyze_result': event.analyze_result,
@@ -50,7 +50,7 @@ def _event_payload(event):
 
 
 def register(app, socketio, settings, jobs, algo):
-    from vp.db.inspections import INSPECTION_START_FILE, inspection_events, inspection_ranges
+    start_file = dbapi.inspection_start_file()
 
     snapshots_root = settings.abs_path(settings.snapshot_dir)
 
@@ -89,7 +89,7 @@ def register(app, socketio, settings, jobs, algo):
 
             has_conclusion = os.path.exists(os.path.join(session_path, 'conclusion.md'))
             try:
-                started_at = (Path(session_path) / INSPECTION_START_FILE).read_text(
+                started_at = (Path(session_path) / start_file).read_text(
                     encoding='ascii').strip()
             except OSError:
                 started_at = None
@@ -139,7 +139,7 @@ def register(app, socketio, settings, jobs, algo):
         conclusion_path = os.path.join(session_path, 'conclusion.md')
         if os.path.exists(conclusion_path):
             with open(conclusion_path, 'r', encoding='utf-8') as handle:
-                result['conclusion'] = simple_markdown(handle.read())
+                result['conclusion'] = llm.simple_markdown(handle.read())
 
         for item_name in os.listdir(session_path):
             item_path = os.path.join(session_path, item_name)
@@ -154,17 +154,15 @@ def register(app, socketio, settings, jobs, algo):
             analyze_path = os.path.join(item_path, 'analyze_results.md')
             if os.path.exists(analyze_path):
                 with open(analyze_path, 'r', encoding='utf-8') as handle:
-                    event['analyze'] = simple_markdown(handle.read())
+                    event['analyze'] = llm.simple_markdown(handle.read())
             result['events'].append(event)
 
         return jsonify(result)
 
     @app.route('/api/inspections')
     def api_get_inspections():
-        from vp.db import SessionLocal
-
-        with SessionLocal() as db:
-            inspections = inspection_ranges(db)
+        with dbapi.session() as db:
+            inspections = dbapi.inspection_ranges(db)
         active_starts = jobs.active_starts()
         tasks = []
         for inspection in inspections:
@@ -182,22 +180,20 @@ def register(app, socketio, settings, jobs, algo):
 
     @app.route('/api/inspections/<inspection_id>/events')
     def api_get_inspection_events(inspection_id):
-        from vp.db import SessionLocal
-
-        with SessionLocal() as db:
-            inspection = next((item for item in inspection_ranges(db)
+        with dbapi.session() as db:
+            inspection = next((item for item in dbapi.inspection_ranges(db)
                                if item['id'] == inspection_id), None)
             if inspection is None:
                 return jsonify({'error': '没有找到这次巡检任务'}), 404
-            rows = inspection_events(db, inspection)
+            rows = dbapi.inspection_events(db, inspection)
             return jsonify({'events': [_event_payload(event) for event in rows]})
 
     @app.route('/api/events')
     def api_get_events():
         # 从数据库查询事件记录（只读，倒序，最多 200 条）
-        from vp.db import Event, SessionLocal
+        Event = dbapi.event_model()
 
-        db = SessionLocal()
+        db = dbapi.session()
         try:
             query = db.query(Event)
             session_id = request.args.get('session_id')
@@ -214,9 +210,9 @@ def register(app, socketio, settings, jobs, algo):
     @app.route('/api/events/summary')
     def api_event_summary():
         """查询总览使用的事件总数和入库事件所属的会话数。"""
-        from vp.db import Event, SessionLocal
+        Event = dbapi.event_model()
 
-        with SessionLocal() as db:
+        with dbapi.session() as db:
             event_count, session_count = db.query(
                 func.count(Event.id),
                 func.count(Event.session_id.distinct()),
@@ -225,15 +221,15 @@ def register(app, socketio, settings, jobs, algo):
 
     @app.route('/api/events/<int:event_id>')
     def api_get_event(event_id):
-        from vp.db import Event, SessionLocal
+        Event = dbapi.event_model()
 
-        with SessionLocal() as db:
+        with dbapi.session() as db:
             event = db.get(Event, event_id)
             if event is None:
                 return jsonify({'error': '找不到该事件'}), 404
             return jsonify({'event': _event_payload(event)})
 
-    # ==================== 问答（原样复用 vp.llm.qa） ====================
+    # ==================== 问答（复用 backend.adapters.qa） ====================
 
     @app.route('/qa')
     def qa_page():
@@ -246,9 +242,8 @@ def register(app, socketio, settings, jobs, algo):
         if not question:
             return jsonify({'error': '请输入问题'}), 400
 
-        from vp.llm.qa import handle_question
         try:
-            return jsonify(handle_question(question))
+            return jsonify(qa.handle_question(question))
         except Exception as ex:
             logger.error("api_qa 失败: %s", ex)
             return jsonify({'error': str(ex)}), 500
@@ -260,11 +255,9 @@ def register(app, socketio, settings, jobs, algo):
         if not isinstance(question, str) or not question.strip():
             return jsonify({'error': '请输入问题'}), 400
 
-        from vp.llm.qa import stream_question
-
         def generate():
             try:
-                for event in stream_question(question.strip()):
+                for event in qa.stream_question(question.strip()):
                     yield json.dumps(event, ensure_ascii=False) + '\n'
             except Exception as ex:
                 logger.exception('api_qa_stream 失败')
@@ -276,13 +269,11 @@ def register(app, socketio, settings, jobs, algo):
 
     @app.route('/api/qa/history')
     def api_qa_history():
-        from vp.llm.qa import history_for_web
-        return jsonify(history_for_web())
+        return jsonify(qa.history_for_web())
 
     @app.route('/api/qa/session', methods=['DELETE'])
     def api_qa_end_session():
-        from vp.llm.qa import end_current_session
-        return jsonify({'ended': end_current_session()})
+        return jsonify({'ended': qa.end_current_session()})
 
     # ==================== Socket.IO 事件 ====================
 

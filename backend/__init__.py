@@ -8,6 +8,12 @@
     backend/
     ├── app.py            应用工厂：把下面这些组装成一个 Flask 应用
     ├── config.py         Settings：所有 BE_* 环境变量在这里落地
+    ├── adapters/         对 vp 包的适配层（唯一允许 import vp.* 的地方）
+    │   ├── logging.py      转发 vp.logging_config
+    │   ├── database.py     转发 vp.db / repo / inspections（函数内延迟导入）
+    │   ├── llm.py          转发 vp.llm.markdown
+    │   ├── qa.py           转发 vp.llm.qa（延迟导入，不拖累启动）
+    │   └── media.py        转发 mediamtx 与录像上传（延迟导入）
     ├── api/              对外接口层
     │   ├── routes.py       REST + Socket.IO（前端唯一入口）
     │   └── ws_shim.py      werkzeug 3.1 的 WebSocket 协议垫片
@@ -26,8 +32,12 @@
     └── analysis/         流结束后的 VLM 分析
         └── worker.py       单线程队列，调 /v1/analyze 并回填数据库
 
-依赖方向：api → streaming → {algo, capture, events, analysis} → config
+依赖方向：api → streaming → {algo, capture, events, analysis} → adapters → vp
 反方向一律不允许；接口层不写业务逻辑，业务层不 import flask。
+
+除 adapters/ 之外，backend 下任何文件都不许出现 `from vp` / `import vp`。
+自检命令：
+    grep -rn "from vp\|import vp" backend/ | grep -v adapters/
 
 注意：子包不做 eager re-export，避免 `python -c "import backend"` 时
 把 flask / httpx / sqlalchemy 全部拉进来。需要什么就显式 import 什么。

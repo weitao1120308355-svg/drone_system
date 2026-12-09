@@ -12,7 +12,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from vp.logging_config import setup_logger
+from backend.adapters.logging import setup_logger
 
 from backend.events.judge import EventJudge
 from backend.events.store import LineCache, build_txt_line
@@ -308,9 +308,9 @@ class StreamJob:
     @staticmethod
     def _upload(video_id, video_dir):
         try:
-            from vp.streaming.trans_video import trans_video
+            from backend.adapters import media
 
-            trans_video(video_id, local_save_dir=video_dir)
+            media.transfer_video(video_id, local_save_dir=video_dir)
             logger.info('视频传输完成 %s', video_id)
         except Exception as exc:
             logger.error('视频传输失败 %s: %s', video_id, exc)
