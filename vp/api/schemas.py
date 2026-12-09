@@ -95,10 +95,11 @@ class TelemetryUpdate(BaseModel):
 # ----------------------------------------------------------------- 6.7 推理
 class AnalyzeRequest(BaseModel):
     images: List[str] = Field(min_length=1, max_length=8)
-    context: Optional[Dict[str, Any]] = None
-    template: Optional[str] = None
-    prompt: Optional[str] = None
+    # 完整提示词：模板选择、上下文注入、截图数量说明都由调用方准备好。
+    # 算法不读 prompt_template/，也不再接受 template 名或 context 对象。
+    prompt: str = Field(min_length=1, description="拼好的完整提示词")
     async_: bool = Field(default=False, alias='async')
+    job_id: Optional[str] = Field(default=None, description="async=true 时用于回投结果的任务号")
 
     model_config = {"populate_by_name": True}
 

@@ -1,16 +1,19 @@
 """
 LLMClient - /v1/analyze 用的纯推理客户端。
 
-与 LLM_Analyzer 的区别（必须）：
-  - 不启动后台线程、不扫客户端队列、不碰数据库和 snapshots 目录；
-  - 没有 `while active_streams_num > 1: sleep(2)` 的让路循环（在算法服务里会让请求无限挂起）；
-  - 用 Semaphore(1) 串行化，等待 + 推理合计超过 timeout 就抛 LLMTimeout。
+职责只有一件：把「若干张图片 + 一段完整提示词」交给本地模型，返回原始文本。
 
-提示词拼接顺序沿用旧逻辑：触发信息 + 上下文 + 模板（analyzer.py:270-286）。
+不做什么（都归后端）：
+  - 不读 prompt_template/、不拼提示词——模板与上下文注入是后端的业务规则
+    （`backend/analysis/prompt.py`）；
+  - 不解析模型输出——判定/置信度/严重等级由 `backend/core/markdown.py` 处理；
+  - 不启动后台线程、不扫客户端队列、不碰数据库和 snapshots 目录；
+  - 没有 `while active_streams_num > 1: sleep(2)` 的让路循环（会让请求无限挂起）。
+
+并发：用 Semaphore(1) 串行化，等待 + 推理合计超过 timeout 就抛 LLMTimeout。
 """
 
 import base64
-import json
 import os
 import threading
 import time
@@ -36,10 +39,9 @@ class LLMBusy(Exception):
 
 
 class LLMClient:
-    def __init__(self, model=None, timeout_s=60, prompt_dir="prompt_template"):
+    def __init__(self, model=None, timeout_s=60):
         self.model = model or os.getenv("VP_OLLAMA_MODEL", "qwen3.5:9b")
         self.timeout_s = float(timeout_s)
-        self.prompt_dir = prompt_dir
         self._sem = threading.Semaphore(1)
         self._llm = None
         self._lock = threading.Lock()
@@ -66,34 +68,6 @@ class LLMClient:
             )
             return self._llm
 
-    def _load_template(self, template):
-        name = str(template).strip()
-        if not name.endswith('.txt'):
-            name = name + '.txt'
-        path = os.path.join(self.prompt_dir, name)
-        with open(path, 'r', encoding='utf-8') as f:
-            return f.read()
-
-    @staticmethod
-    def _context_text(context):
-        if not context:
-            return ""
-        trigger = []
-        if context.get('track_id') is not None:
-            trigger.append(f"触发本次事件的目标ID:{context.get('track_id')}")
-        if context.get('category'):
-            trigger.append(f"目标类别:{context.get('category')}")
-        if context.get('frame_id') is not None:
-            trigger.append(f"帧序号:{context.get('frame_id')}")
-        rest = {k: v for k, v in context.items()
-                if k not in ('track_id', 'category', 'frame_id')}
-        parts = []
-        if trigger:
-            parts.append("\n".join(trigger) + "\n")
-        if rest:
-            parts.append(json.dumps(rest, ensure_ascii=False))
-        return "\n".join(parts)
-
     @staticmethod
     def _to_data_url(raw: str) -> str:
         """data URL 原样返回；http(s) URL 下载后转成 base64 data URL。"""
@@ -109,11 +83,19 @@ class LLMClient:
         raise ValueError("images 元素必须是 data URL 或 http(s) URL")
 
     # ------------------------------------------------------------------ 对外
-    def analyze(self, images, context=None, template=None, prompt=None) -> dict:
-        """同步推理，返回 6.7 的字段（不含 task_id）。
+    def analyze(self, images, prompt) -> dict:
+        """用「图片 + 完整提示词」做一次同步推理，返回 VLM 原始文本。
+
+        `prompt` 必须是调用方拼好的完整提示词（模板、上下文、图片数量说明都已在内）。
+        算法不再读 prompt_template/，也不再自己注入变量。
 
         异常：LLMDisabled / LLMTimeout / ValueError（请求不合法）。
         """
+        if not prompt:
+            raise ValueError("prompt 不能为空")
+        if not images:
+            raise ValueError("images 不能为空")
+
         deadline = time.monotonic() + self.timeout_s
 
         if not self._sem.acquire(timeout=self.timeout_s):
@@ -124,19 +106,8 @@ class LLMClient:
             if remain <= 0:
                 raise LLMTimeout("等待 LLM 空闲超时")
 
-            template_text = self._load_template(template) if template else ""
-            if not template_text and not prompt:
-                raise ValueError("template 与 prompt 至少给一个")
-
-            user_text = "\n".join(x for x in (
-                self._context_text(context),
-                prompt or "",
-                template_text,
-            ) if x)
-
+            user_text = prompt
             data_urls = [self._to_data_url(img) for img in images]
-            if len(data_urls) < 4:
-                user_text += f"\n本次实际提供 {len(data_urls)} 张截图，请只根据已提供的画面判断。\n"
 
             llm = self._get_llm()
             HumanMessage = getattr(self, '_HumanMessage')

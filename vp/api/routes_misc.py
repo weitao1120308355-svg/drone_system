@@ -23,14 +23,12 @@ def analyze(body: AnalyzeRequest, request: Request):
     client = svc.llm
     if client is None:
         raise errors.llm_disabled()
-    if not body.template and not body.prompt:
-        raise errors.bad_request("template 与 prompt 至少给一个")
 
     task_id = "ana-" + uuid.uuid4().hex[:12]
 
     # 异步：立即 202，结果通过该 job 的回调地址以 analyze.done 发出
     if body.async_:
-        job_id = (body.context or {}).get('job_id')
+        job_id = body.job_id
         rec = svc.registry.get(job_id) if job_id else None
         callback_url = rec.callback_url if rec is not None else None
         if not callback_url:
@@ -38,7 +36,7 @@ def analyze(body: AnalyzeRequest, request: Request):
 
         def _run():
             try:
-                result = client.analyze(body.images, body.context, body.template, body.prompt)
+                result = client.analyze(body.images, body.prompt)
                 if callback_url:
                     svc.callback.send(callback_url, 'analyze.done', job_id, {'task_id': task_id, **result})
             except Exception as e:
@@ -48,7 +46,7 @@ def analyze(body: AnalyzeRequest, request: Request):
         return JSONResponse(status_code=202, content={'task_id': task_id, 'state': 'pending'})
 
     try:
-        result = client.analyze(body.images, body.context, body.template, body.prompt)
+        result = client.analyze(body.images, body.prompt)
     except LLMTimeout:
         raise errors.llm_timeout()
     except LLMBusy:

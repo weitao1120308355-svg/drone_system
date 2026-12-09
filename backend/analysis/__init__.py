@@ -1,5 +1,7 @@
 """流结束后的 VLM 分析。
 
+- prompt  提示词拼接：读 `prompt_template/<class>.txt`、注入上下文、补截图数量说明。
+          模板与注入是后端的业务规则，算法服务只收拼好的 prompt。
 - worker  AnalysisWorker：单线程队列，按目录名倒序调算法服务 POST /v1/analyze，
           把返回的 markdown 写盘并回填 Event 表。
 

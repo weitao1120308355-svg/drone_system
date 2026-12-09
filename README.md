@@ -384,7 +384,7 @@ MediaMTX 没起，或 `BE_MEDIAMTX_HLS_PORT` 与实际不符。本地可用 `VP_
 - Ollama 是否正在运行
 - `ollama list` 是否能看到 `VP_OLLAMA_MODEL`
 - `snapshots/` 下是否生成了事件图片
-- `prompt_template/` 下是否有对应类别的 prompt 文件
+- `prompt_template/` 下是否有对应类别的 prompt 文件（模板由**后端**读取，位置在项目根）
 
 ### 11. Ollama 明明有独立显卡却没走 GPU（分析慢到不可用）
 
@@ -520,6 +520,7 @@ python tests/test_backend.py
 | `backend/capture/recorder.py` | 录像与结果目录清理 |
 | `backend/events/judge.py` / `store.py` | 事件判定 / 截图落盘入库 |
 | `backend/analysis/worker.py` | 停流后调 `/v1/analyze` 并回填 |
+| `backend/analysis/prompt.py` | 读 `prompt_template/`、注入上下文、拼完整提示词 |
 | `backend/db/` | 数据库（表结构、查询、巡检区间） |
 | `backend/llm/qa.py` | 历史数据问答 |
 | `backend/core/` | 后端自带的通用工具（logging / markdown / mediamtx / trans_video） |

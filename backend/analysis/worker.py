@@ -15,6 +15,7 @@ from backend.core.markdown import event_folder_order, extract_info, parse_analyz
 from backend.core.logging import setup_logger
 
 from backend.algo.client import AlgoError
+from backend.analysis.prompt import build_prompt
 
 logger = setup_logger(__name__)
 
@@ -103,16 +104,17 @@ class AnalysisWorker:
             logger.warning('事件目录里没有截图，跳过: %s', folder)
             return
 
-        prompt = self._read_txt(event_dir, folder)
+        event_text = self._read_txt(event_dir, folder)
         frame_id = self._frame_id_lookup(client_id, folder)
+        # 模板读取、上下文注入、图片数量说明都在后端拼好，算法只收到一段完整提示词
+        prompt = build_prompt(
+            class_name,
+            context={'track_id': item_id, 'category': class_name, 'frame_id': frame_id},
+            event_text=event_text,
+            image_count=len(images),
+        )
         payload = {
             'images': images,
-            'template': class_name,
-            'context': {
-                'track_id': item_id,
-                'category': class_name,
-                'frame_id': frame_id,
-            },
             'prompt': prompt,
         }
 
