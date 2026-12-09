@@ -22,13 +22,6 @@ from vp.streaming.sink import LegacySocketSink
 logger = setup_logger()
 
 
-def _env_bool(name, default=False):
-    value = os.getenv(name)
-    if value is None:
-        return default
-    return value.strip().lower() not in {"0", "false", "no", "off", "disable", "disabled"}
-
-
 def _env_int(name, default):
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
@@ -99,8 +92,6 @@ class StreamService:
             self.analyzer = _NullAnalyzer()
         else:
             self.analyzer = _NullAnalyzer()
-
-        self.video_transfer_enable = _env_bool('VP_VIDEO_TRANSFER_ENABLE', False)
 
         # 多进程模式：VP_WORKER_PROCS > 1 时，流水线跑在 worker 进程里，
         # 本进程只做转发与负载分配（避开单进程 GIL 对 5 路并发的限制）。
@@ -399,19 +390,14 @@ class StreamService:
         if client_id in self.active_streams:
             self.active_streams[client_id]['stop_event'].set()
 
-        # 多进程模式：停止/收尾/上传都在 worker 里做，video_finished 由 worker 回传
+        # 多进程模式：停止/收尾都在 worker 里做，video_finished 由 worker 回传
         if self.pool is not None:
             self.pool.stop_stream(client_id, video_id)
             return
 
+        # 视频上传已归后端（backend/core/trans_video.py）：算法只负责产出 mp4，
+        # 存哪、传哪由后端决定，算法侧不再读 VP_VIDEO_TRANSFER_ENABLE。
         time.sleep(1)
-        if self.video_transfer_enable:
-            logger.info("视频传输开始")
-            from vp.streaming.trans_video import trans_video
-            trans_video(video_id, local_save_dir=os.getenv('VP_VIDEO_RESULTS_DIR', "video_results"))
-            logger.info("视频传输完成")
-        else:
-            logger.info("视频传输已禁用: VP_VIDEO_TRANSFER_ENABLE=false")
 
         socketio = getattr(self, '_socketio', None)
         if socketio is not None:

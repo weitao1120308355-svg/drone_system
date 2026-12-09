@@ -1,8 +1,14 @@
 """
-日志配置模块 - 统一管理全局日志器
+后端日志配置 - 统一管理全局日志器
 
-本文件是 `vp/logging_config.py` 的后端副本：后端不再 import vp，日志规则由自己维护。
-两份实现只在"日志根目录"和"模块→文件名映射"上不同，其余轮转与容错逻辑一致。
+后端是单进程服务，所有日志写 `logs/backend.log`，按天轮转、保留 14 天。
+算法的日志由算法服务自己管（`vp/logging_config.py`），两边互不影响，
+也不再共用同一份配置。
+
+用法：
+    from backend.core.logging import configure_process_logging, setup_logger
+    configure_process_logging('backend')
+    logger = setup_logger(__name__)
 """
 
 import logging
@@ -15,11 +21,9 @@ from logging.handlers import TimedRotatingFileHandler
 _log_base = os.path.dirname(os.path.abspath(__file__))          # backend/core
 _project_root = os.path.dirname(os.path.dirname(_log_base))     # 项目根
 
-# 当前进程的日志文件标签：空 = master（保持原有"按模块分文件"）；
-# 非空 = 子进程（worker / OCR），所有日志集中写到 logs/<tag>.log。
-# 背景：多进程共享同一个日志文件时，Windows 上任何进程都无法 rename 它，
-# 每日轮转必然 PermissionError，且会把每条日志膨胀成几十行 traceback。
-_proc_tag = ''
+# 日志文件标签：默认 'backend'。留成变量是为了测试或多实例时能换文件名，
+# 比如 `configure_process_logging('backend-2')` → logs/backend-2.log。
+_proc_tag = 'backend'
 
 
 class _SafeTimedRotatingFileHandler(TimedRotatingFileHandler):
@@ -51,42 +55,19 @@ class _SafeTimedRotatingFileHandler(TimedRotatingFileHandler):
                     pass
 
 
-_MODULE_LOG_FILES = {
-    'backend.api': 'backend_api.log',
-    'backend.streaming': 'backend_streaming.log',
-    'backend.capture': 'backend_capture.log',
-    'backend.events': 'backend_events.log',
-    'backend.analysis': 'backend_analysis.log',
-    'backend.algo': 'backend_algo.log',
-    'backend.db': 'backend_db.log',
-    'backend.llm': 'backend_llm.log',
-    'backend.core': 'backend_core.log',
-    'backend': 'backend.log',
-}
-
-# 按物理文件路径缓存 handler,确保同一个日志文件只被打开/管理一次,
-# 避免多个模块同名前缀（如多个 vp.streaming.* 子模块）各自创建 handler 抢同一个文件句柄
+# 按物理文件路径缓存 handler，确保同一个日志文件只被打开一次
 _file_handler_cache = {}
 
 
 # 默认日志级别：INFO。
-# 之前在代码里硬编码了 DEBUG,而每帧每路都会打好几行 debug（捕获/推理/跟踪/绘制/写盘/编码）,
-# 5 路并发时约 3000+ 行/秒的同步写盘 + handler 锁竞争,会直接拖慢处理线程。
 # 现场排障需要时用 VP_LOG_LEVEL=DEBUG 打开。
 _DEFAULT_LEVEL_NAME = os.getenv('VP_LOG_LEVEL', 'INFO').strip().upper()
 _LEVEL = getattr(logging, _DEFAULT_LEVEL_NAME, logging.INFO)
 
 
-def _get_module_log_file(logger_name: str) -> str:
-    """所有日志统一放项目根的 logs/，不写进代码目录。"""
-    log_dir = os.path.join(_project_root, 'logs')
-    if _proc_tag:
-        # 子进程：所有模块日志集中到一个独立文件，避免与其他进程抢同一文件
-        return os.path.join(log_dir, '%s.log' % _proc_tag)
-    for prefix, log_name in _MODULE_LOG_FILES.items():
-        if logger_name.startswith(prefix):
-            return os.path.join(log_dir, log_name)
-    return os.path.join(log_dir, 'backend.log')
+def _log_file_path() -> str:
+    """日志文件固定是项目根的 logs/<tag>.log，不写进代码目录。"""
+    return os.path.join(_project_root, 'logs', '%s.log' % _proc_tag)
 
 
 def _get_file_handler(log_path: str) -> logging.Handler:
@@ -132,8 +113,8 @@ def setup_logger(name: str = None) -> logging.Logger:
         datefmt='%Y-%m-%d %H:%M:%S'
     ))
 
-    log_path = _get_module_log_file(name)
-    fh = _get_file_handler(log_path)  # 复用同一文件的 handler,而不是每个 logger 各建一个
+    log_path = _log_file_path()
+    fh = _get_file_handler(log_path)  # 复用同一文件的 handler，而不是每个 logger 各建一个
 
     log.addHandler(ch)
     log.addHandler(fh)
@@ -141,14 +122,11 @@ def setup_logger(name: str = None) -> logging.Logger:
 
 
 def configure_process_logging(tag: str) -> None:
-    """把当前进程的日志重定向到 logs/<tag>.log（worker / OCR 子进程启动时调用）。
+    """把后端进程的日志统一落到 logs/<tag>.log（入口第一件事就该调它）。
 
-    为什么需要：master + 多个 worker 进程共享同一批 vp_*.log 时，Windows 不允许
-    rename 被其他进程打开的文件，每日轮转必然 WinError 32（曾导致每条日志都刷
-    一次 traceback）。子进程改用独立文件后，每个文件只有一个写者，轮转正常。
-
-    实现：清空路径缓存 -> 遍历已创建的 logger，把 FileHandler 换成新文件的
-    handler（控制台 handler 保留）。之后新创建的 logger 走 _proc_tag 分支。
+    后端是单进程，但仍然需要在"有任何模块 import 之前"确定文件名：
+    先调本函数，之后创建的 logger 都会直接写这个文件；已经建好的 logger 会把
+    FileHandler 换成新文件的 handler（控制台 handler 保留）。
     """
     global _proc_tag
     tag = str(tag or '').strip()
@@ -157,7 +135,7 @@ def configure_process_logging(tag: str) -> None:
     _proc_tag = tag
     _file_handler_cache.clear()
 
-    target_path = os.path.join(_project_root, 'logs', '%s.log' % tag)
+    target_path = _log_file_path()
     new_fh = _get_file_handler(target_path)
 
     for log in list(logging.Logger.manager.loggerDict.values()):

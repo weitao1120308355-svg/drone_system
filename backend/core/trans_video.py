@@ -1,8 +1,11 @@
 """
 trans_video - 视频文件通过 SSH/SFTP 上传到远程服务器
 
-本文件是 `vp/streaming/trans_video.py` 的后端副本：后端不再 import vp。
-契约不变——读 VP_SFTP_* 环境变量，把 `{local_save_dir}/{video_id}.mp4` 传到远端。
+2026-12-09 起这是**唯一实现**：算法侧的 `vp/streaming/trans_video.py` 已删除，
+录像的存储与上传全部由后端负责（算法只产出 mp4，不管传到哪）。
+
+契约：读 VP_SFTP_* 环境变量，把 `{local_save_dir}/{video_id}.mp4` 传到远端。
+调用方：`backend/streaming/job.py` 的 `_upload`（`BE_VIDEO_TRANSFER_ENABLE=true` 时）。
 """
 
 import os

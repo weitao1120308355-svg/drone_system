@@ -537,7 +537,13 @@ grep -rn "from backend\|import backend" vp/ algo_main.py   # vp 不依赖后端
 
 `backend/core/` 里是四个通用工具，原来是 `vp` 的共享代码，现在归后端维护：日志配置、Markdown 渲染与 VLM 输出解析、本机 MediaMTX 自启动、录像 SFTP 上传。
 
-其中 **`markdown.py` 和 `mediamtx.py` 只有后端一份**——算法侧的 `vp/llm/markdown.py` 已删除，`/v1/analyze` 只返回 `raw_markdown`，解析与入库都由后端做；`vp/runtime/mediamtx.py` 本来就是没人调用的死代码，也删了。`logging.py` / `trans_video.py` 两边各有一份，因为算法服务自己也要写日志、也有 legacy 上传路径。
+其中 **`markdown.py`、`mediamtx.py`、`trans_video.py` 都是全仓库唯一实现**，算法侧对应的三份文件都已删除：
+
+- `/v1/analyze` 只返回 `raw_markdown`，判定、置信度、严重等级的解析与入库由 `markdown.py` 做；
+- `vp/runtime/mediamtx.py` 本来就是没人调用的死代码；
+- 录像的存储与上传归后端，算法只产出 mp4，不再读 `VP_VIDEO_TRANSFER_ENABLE`。
+
+`logging.py` 是后端专属的日志实现（写 `logs/backend.log`），算法用自己的 `vp/logging_config.py`（写 `logs/algo-*.log`）。两份各管各的进程，没有共用关系。
 
 ## 部署检查清单
 

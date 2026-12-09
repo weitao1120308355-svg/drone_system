@@ -230,22 +230,11 @@ def _handle_stop(service, client_id, job_id=None):
         'device_id': st.get('device_id'),
     }
     threads = list(st.get('threads') or [])
-    video_id = meta['job_id'] or 'None'
 
     def _finalize():
         for t in threads:
             t.join()
-        if service.output_mode == 'legacy' and os.getenv(
-                'VP_VIDEO_TRANSFER_ENABLE', 'false').strip().lower() not in {
-            '0', 'false', 'no', 'off', 'disable', 'disabled'
-        }:
-            try:
-                from vp.streaming.trans_video import trans_video
-                logger.info("视频传输开始: %s", video_id)
-                trans_video(video_id, local_save_dir=os.getenv('VP_VIDEO_RESULTS_DIR', "video_results"))
-                logger.info("视频传输完成: %s", video_id)
-            except Exception as e:
-                logger.error("视频传输失败 %s: %s", video_id, e)
+        # 视频上传已归后端（backend/core/trans_video.py），worker 只负责把 mp4 写完。
 
         encoder = st.get('encoder')
         last_frame_id = 0
