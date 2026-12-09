@@ -22,7 +22,7 @@ import torch
 from ultralytics.data.augment import LetterBox
 from ultralytics.utils.plotting import Annotator, colors
 
-from vp.io import AsyncVideoWriter, AsyncFrameEncoder, M_Annotator, AsyncStreamEncoder, FastAnnotator
+from vp.io import AsyncVideoWriter, M_Annotator, AsyncStreamEncoder, FastAnnotator
 from vp.logging_config import setup_logger
 logger = setup_logger()
 
