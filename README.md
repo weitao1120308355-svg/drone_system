@@ -1,16 +1,33 @@
 # Two Circle Vibecoding Spilt
 
-无人机/视频流视觉处理服务：基于 Flask + Socket.IO 提供 Web 页面，接收 RTSP/本地视频流，执行 YOLO 检测/跟踪、事件快照保存，并在巡检结束后调用本地 Ollama 多模态模型生成事件分析与总结。
+无人机/视频流视觉处理系统，由两个独立进程组成：
+
+- **算法服务**（`algo_main.py`，FastAPI，端口 8000）：拉无人机 RTSP，跑 YOLO 检测、ByteTrack 跟踪、可选分割与 OCR，推流到 MediaMTX，并逐帧把目标信息通过 WebSocket 交给后端。
+- **后端服务**（`backend_main.py`，Flask + Socket.IO，端口 8080）：判定事件、抓图落盘、写数据库、录像、对前端提供页面与接口，巡检结束后调用 VLM 生成分析。
+
+两者通过 HTTP（控制面）与 WebSocket（帧数据面）通信，画面经 MediaMTX 中转。数据库与磁盘图片只由后端接触，算法服务不写库。
+
+> 旧单体的 `vp_main.py`、`vp/web/` 已于 2026-12-09 删除，业务逻辑全部迁入 `backend/`。
 
 ## 功能概览
 
-- Web 页面实时预览处理后的视频帧
-- Socket.IO 控制开始/停止视频流处理
-- YOLO 目标检测 + ByteTrack 跟踪
-- 可选 YOLO 分割与 OCR 处理
-- 事件快照保存到 `snapshots/`
-- 基于 `prompt_template/` 的本地 LLM/VLM 事件分析
+- Web 页面实时预览处理后的视频（HLS 直连 MediaMTX，不经后端）
+- Socket.IO 控制开始/停止巡检
+- YOLO 目标检测 + ByteTrack 跟踪，可选分割与 OCR
+- 事件判定与截图保存到 `snapshots/`
 - 处理后视频保存到 `video_results/`
+- 基于本地 Ollama VLM 的事件分析与巡检总结
+- 历史事件管理、巡检任务区间、历史数据问答
+
+## 进程与端口
+
+| 组件 | 端口 | 说明 |
+| --- | --- | --- |
+| MediaMTX | 8554 / 8888 | RTSP 推流入口 / HLS 播放出口 |
+| 算法服务 | 8000 | FastAPI，接口文档 `/docs`，需 `X-API-Key` |
+| 后端服务 | 8080 | 页面 + REST + Socket.IO，同时托管 `frontend/` |
+
+启动顺序固定：**MediaMTX → 算法服务 → 后端服务**。后端不推理也不推流，只拉算法已经推到 MediaMTX 的流；缺任何一环，事件截图和录像都没有画面。
 
 ## 仓库内容说明
 
@@ -28,18 +45,17 @@
 
 ## 环境要求
 
-建议部署环境：
-
-- Python 3.10 或 3.11
+- Python 3.10（当前实测 3.10.19，conda 环境 `minimind`）
 - NVIDIA GPU + CUDA 环境（强烈建议；TensorRT `.engine` 模型通常依赖生成它时匹配的 CUDA/TensorRT 环境）
-- OpenCV 可读取输入视频/RTSP
-- Ollama，用于事件图片分析
-- 本地已拉取 Ollama 模型，默认：`qwen3.5:9b`
+- FFmpeg（后端抓图与录像要用，需在 PATH 或通过 `BE_FFMPEG_BIN` 指定）
+- MediaMTX（本地联调可用 `VP_MEDIAMTX_AUTOSTART=1` 自动拉起）
+- Ollama，用于事件图片分析，默认模型 `qwen3.5:9b`
 
-Python 主要依赖根据代码 import 推断如下：
+Python 依赖见 `requirements-algo.txt`（两个服务共用同一份环境）：
 
 ```bash
-pip install flask flask-socketio opencv-python numpy torch ultralytics scipy pillow langchain langchain-ollama paramiko
+conda activate minimind
+pip install -r requirements-algo.txt
 ```
 
 如果启用 OCR，还需要：
@@ -56,26 +72,6 @@ pip install paddleocr
 ```bash
 git clone https://github.com/weitao1120308355-svg/Two_circle_vibecoding_spilt.git
 cd Two_circle_vibecoding_spilt
-```
-
-## 创建虚拟环境
-
-### Windows / PowerShell
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install flask flask-socketio opencv-python numpy torch ultralytics scipy pillow langchain langchain-ollama paramiko
-```
-
-### Linux / macOS
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-pip install flask flask-socketio opencv-python numpy torch ultralytics scipy pillow langchain langchain-ollama paramiko
 ```
 
 ## 准备模型和运行目录
@@ -106,40 +102,67 @@ New-Item -ItemType Directory -Force video_results,snapshots,img_for_analyze
 
 ## 配置环境变量
 
-### 必填/常用变量
+变量分成两组，不要混用：`ALGO_*` 只给算法服务，`BE_*` 只给后端服务。**`ALGO_API_KEY` 与 `BE_ALGO_API_KEY` 必须相同**，否则起流会返回 401。
+
+使用 `start.local.ps1` 启动时这些都已配好（算法 key 默认 `devkey`），只需按现场情况改脚本里的 IP、模型路径等。
+
+### 算法服务（`ALGO_*`）
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `VP_HOST` | `0.0.0.0` | Web 服务监听地址 |
-| `VP_PORT` | `80` | Web 服务端口。非管理员建议改成 `5000` 或 `8000` |
+| `ALGO_HOST` | `0.0.0.0` | 监听地址 |
+| `ALGO_PORT` | `8000` | 监听端口 |
+| `ALGO_API_KEY` | 无（**必填**） | 请求头 `X-API-Key`；为空时拒绝所有请求，不会退化为无鉴权 |
+| `RTSP_PUSH_BASE` | 无（**必填**） | 推流基地址，如 `rtsp://127.0.0.1:8554/live`，实际推 `.../live/{job_id}/{device_id}` |
+| `VIDEO_ENCODER` | `h264_nvenc` | FFmpeg 编码器 |
+| `STREAM_FPS` | `30` | 推流帧率 |
+| `VP_WORKER_PROCS` | `4` | 推理 worker 进程数；本地建议 `1`，进程内联启动更快 |
+| `VP_MAX_STREAMS` | `8` | 最大并发流数，显存不足会返回 503 `NO_CAPACITY` |
 | `VP_DETECT_MODEL` | `runs\detect\train61\weights\best_batch8.engine` | YOLO 检测模型路径 |
 | `VP_SEG_MODEL` | `model_bin/best-seg.engine` | YOLO 分割模型路径 |
-| `VP_LLM_ENABLE` | `false` | 是否启用 LLM 分析；默认关闭，设为 `true` 时会加载 Ollama/LangChain 依赖并执行分析 |
-| `VP_OLLAMA_MODEL` | `qwen3.5:9b` | Ollama 模型名 |
-| `VP_DEFAULT_VIDEO` | 空 | 前端不传 `rtsp_url` 时使用的默认视频/RTSP 地址 |
-| `VP_VIDEO_RESULTS_DIR` | `video_results` | 处理后视频保存目录 |
-| `VP_VIDEO_TRANSFER_ENABLE` | `false` | 是否启用视频 SFTP 上传；设为 `true` 时才需要配置 SFTP 地址、用户名和密码 |
+| `VP_OLLAMA_MODEL` | `qwen3.5:9b` | Ollama 模型名（`/v1/analyze` 使用） |
+| `VP_LLM_ENABLE` | `true` | `false` 时后端不判事件，只出画面和录像 |
+
+### 后端服务（`BE_*`）
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `BE_HOST` | `0.0.0.0` | 监听地址 |
+| `BE_PORT` | `8080` | 监听端口，前端与接口同源 |
+| `BE_ALGO_URL` | `http://127.0.0.1:8000` | 算法服务地址，结尾不加斜杠 |
+| `BE_ALGO_API_KEY` | 无（**必填**） | 必须与 `ALGO_API_KEY` 一致 |
+| `BE_MEDIAMTX_RTSP` | `rtsp://127.0.0.1:8554/live` | 推流基地址，用来拼 publish 地址 |
+| `BE_MEDIAMTX_HLS_PORT` | `8888` | 浏览器播 HLS 的端口 |
+| `BE_HLS_PUBLIC_HOST` | 空 | 浏览器看到的主机名与后端不同时才填 |
+| `BE_DB_PATH` | `vp_data.db` | SQLite 数据库文件 |
+| `BE_SNAPSHOT_DIR` | `snapshots` | 事件截图目录，**不能随便改**：数据库回填按 `snapshots/` 前缀匹配，改了会找不到行 |
+| `BE_VIDEO_DIR` | `video_results` | 录像输出目录 |
+| `BE_FFMPEG_BIN` | 空 | 指定 ffmpeg 路径，空则从 PATH 取 |
+| `BE_GRAB_TIMEOUT_S` | `10` | 抓图器等流出现的最长时间 |
+| `BE_GRAB_BUFFER_FRAMES` | `60` | 环形缓冲帧数，30fps 约 2 秒 |
 
 ### Windows / PowerShell 示例
 
 ```powershell
-$env:VP_PORT = "5000"
-$env:VP_LLM_ENABLE = "true"  # 需要 LLM 分析且 Ollama 环境已就绪时开启
-$env:VP_VIDEO_TRANSFER_ENABLE = "false"  # 需要上传处理后视频时改为 true
+# 算法服务
+$env:ALGO_API_KEY = "devkey"
+$env:RTSP_PUSH_BASE = "rtsp://127.0.0.1:8554/live"
 $env:VP_DETECT_MODEL = "runs\detect\train61\weights\best_batch8.engine"
-$env:VP_OLLAMA_MODEL = "qwen3.5:9b"
-$env:VP_DEFAULT_VIDEO = "D:\video_bin\resize\6.mp4"
+
+# 后端服务
+$env:BE_ALGO_API_KEY = "devkey"
+$env:BE_ALGO_URL = "http://127.0.0.1:8000"
 ```
 
 ### Linux / macOS 示例
 
 ```bash
-export VP_PORT=5000
-export VP_LLM_ENABLE=true  # 需要 LLM 分析且 Ollama 环境已就绪时开启
-export VP_VIDEO_TRANSFER_ENABLE=false  # 需要上传处理后视频时改为 true
+export ALGO_API_KEY='devkey'
+export RTSP_PUSH_BASE='rtsp://127.0.0.1:8554/live'
 export VP_DETECT_MODEL='runs/detect/train61/weights/best_batch8.engine'
-export VP_OLLAMA_MODEL='qwen3.5:9b'
-export VP_DEFAULT_VIDEO='/data/video_bin/resize/6.mp4'
+
+export BE_ALGO_API_KEY='devkey'
+export BE_ALGO_URL='http://127.0.0.1:8000'
 ```
 
 ## 准备 Ollama
@@ -164,54 +187,102 @@ $env:VP_OLLAMA_MODEL = "你的模型名"
 
 ## 启动服务
 
-推荐使用项目自带的 PowerShell 启动脚本，脚本会统一设置服务端口、模型路径、LLM 开关等环境变量，并使用 `yolox` conda 环境启动：
+### 方式一：一键启动（推荐）
+
+在项目根目录执行，脚本按 MediaMTX → 算法 → 后端的顺序拉起，每个服务等到就绪接口通过才起下一个：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\start.ps1
+.\start.all.ps1
 ```
 
-如果已经在 PowerShell 中，也可以直接执行：
+常用参数：
 
 ```powershell
-.\start.ps1
+.\start.all.ps1 -OpenBrowser     # 起完自动打开 http://127.0.0.1:8080
+.\start.all.ps1 -CheckOnly       # 只看当前哪些服务活着，不启动
+.\start.all.ps1 -Stop            # 停掉算法与后端（按命令行精确匹配，不误杀其它 python）
 ```
 
-也可以手动设置环境变量后启动：
+### 方式二：两个窗口分别启动
+
+`start.local.ps1` 会自动配好端口、模型路径、MediaMTX、key 和 conda 环境：
+
+```powershell
+# 窗口 1：算法服务 8000
+.\start.local.ps1 -Algo
+
+# 窗口 2：后端服务 8080
+.\start.local.ps1 -Backend
+```
+
+被执行策略拦住时加前缀：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.local.ps1 -Algo
+```
+
+不带参数运行会打印提示并退出（旧单体入口已删除）。
+
+### 方式三：手动起（bash / 不用脚本）
 
 ```bash
-python vp_main.py
+# 算法服务（8000）
+ALGO_API_KEY=devkey \
+ALGO_PORT=8000 \
+RTSP_PUSH_BASE=rtsp://127.0.0.1:8554/live \
+VP_WORKER_PROCS=1 \
+python algo_main.py
+
+# 后端服务（8080），另开一个终端
+BE_ALGO_API_KEY=devkey \
+BE_ALGO_URL=http://127.0.0.1:8000 \
+BE_PORT=8080 \
+python backend_main.py
 ```
 
-默认监听：
+两个服务是两个独立进程，必须分别启动。
+
+### 启动成功的判断
+
+算法服务：
+
+```powershell
+curl -H "X-API-Key: devkey" http://127.0.0.1:8000/v1/health
+```
+
+后端服务日志必须出现这三行：
 
 ```text
-http://127.0.0.1:80
+[backend.db.database] 数据库初始化完成: sqlite:///.../vp_data.db
+[backend] 'torch' in sys.modules = False     ← 必须是 False，后端不加载模型
+[backend] 后端服务启动: 0.0.0.0:8080
 ```
 
-如果 `80` 端口权限不足，设置 `VP_PORT=5000` 后访问：
+接口验证：
 
-```text
-http://127.0.0.1:5000
+```powershell
+curl http://127.0.0.1:8080/api/events/summary
+# {"event_count":1473,"session_count":30}
 ```
+
+浏览器打开 `http://127.0.0.1:8080`，输入 RTSP 地址点「开始巡检」。
+
+前端由后端进程一并托管（`frontend/` 作为 Flask 静态目录），没有第三个进程。
 
 ## 使用方式
 
-1. 浏览器打开服务地址。
-2. 在页面输入 RTSP 地址或本地视频路径。
-3. 点击开始处理。
-4. 处理结果会写入：
-   - `video_results/`：处理后视频
-   - `snapshots/`：事件快照与分析结果
-   - `img_for_analyze/`：待分析图片
-5. 快照页面：
-   - `/snapshots`
-   - `/qa`（历史数据问答）
-
-如果页面没有填写地址，后端会使用 `VP_DEFAULT_VIDEO`。
+1. 浏览器打开 `http://127.0.0.1:8080`。
+2. 在页面输入 RTSP 地址后点击开始巡检。
+3. 处理结果会写入：
+   - `video_results/`：巡检录像
+   - `snapshots/{session_id}/{事件目录}/`：事件截图（`1.jpg`~`4.jpg`）与分析结果
+4. 页面入口：
+   - `/snapshots`：快照浏览
+   - `/qa`：历史数据问答
 
 ## SFTP 上传配置（可选）
 
-`vp/streaming/trans_video.py` 支持将生成视频通过 SFTP 上传到远程服务器。默认不上传：
+`trans_video` 支持将生成视频通过 SFTP 上传到远程服务器。默认不上传：
 
 ```powershell
 $env:VP_VIDEO_TRANSFER_ENABLE = "false"
@@ -253,64 +324,69 @@ export VP_SFTP_PASSWORD='your-password'
 export VP_SFTP_REMOTE_DIR='/video/uav'
 ```
 
-```python
-if VP_VIDEO_TRANSFER_ENABLE=true:
-    trans_video(video_id)
-```
-
-需要上传时确保开关已开启，并确保上面的环境变量已配置。
-
 ## 常见问题
 
-### 1. `No such file or directory: best_batch8.engine`
+### 1. 后端启动就退出，日志 `BE_ALGO_API_KEY 未设置`
+
+后端故意不提供无鉴权退路，key 为空会 `exit(2)`。设置 `BE_ALGO_API_KEY`，且必须与算法服务的 `ALGO_API_KEY` 相同。
+
+### 2. 前端弹「算法服务鉴权失败」
+
+两个 key 不一致。检查 `ALGO_API_KEY` 与 `BE_ALGO_API_KEY`。
+
+### 3. 前端弹「算法服务不可用」/ 起流失败
+
+- 8000 没起，或 `BE_ALGO_URL` 写错（结尾不要斜杠）
+- 算法服务启动日志里的 `RTSP_PUSH_BASE 未设置` 需要补上
+- 用 `curl -H "X-API-Key: devkey" http://127.0.0.1:8000/v1/health` 确认
+
+### 4. 前端弹「显存不足」
+
+算法服务返回 503 `NO_CAPACITY`，并发流超过显存容量。先停几路，或调小 `VP_MAX_STREAMS`，或把 `VP_WORKER_PROCS` 设为 `1` 只加载一份模型。
+
+### 5. 端口被占用
+
+三个服务各占各的端口，冲突时改对应变量：
+
+| 冲突端口 | 改哪个变量 |
+| --- | --- |
+| 8000 | `ALGO_PORT`（同时改后端的 `BE_ALGO_URL`） |
+| 8080 | `BE_PORT` |
+| 8554 / 8888 | MediaMTX 自己的配置；`BE_MEDIAMTX_RTSP` 与 `BE_MEDIAMTX_HLS_PORT` 跟着改 |
+
+### 6. 有画面但事件没有截图
+
+看后端日志里的 `抓图器未就绪` / `没有取到任何截图`：
+
+- `BE_GRAB_TIMEOUT_S` 太短（默认 10 秒），流还没出现就放弃了
+- publish 地址拉不到：确认算法真的在推流（`-Algo` 分支里 `VP_STREAM_SINK=null` 会只编码不推流）
+- 帧对齐失败会打 WARNING「帧对齐不可靠，截图可能偏移若干帧」，用 `tools/check_frame_alignment.py` 校验
+
+### 7. 画面「未收到 HLS 播放地址」
+
+MediaMTX 没起，或 `BE_MEDIAMTX_HLS_PORT` 与实际不符。本地可用 `VP_MEDIAMTX_AUTOSTART=1` 让服务自动拉起。
+
+### 8. `No such file or directory: best_batch8.engine`
 
 检测模型没有放到默认路径。解决：
 
 - 把模型放到 `runs/detect/train61/weights/best_batch8.engine`
 - 或设置 `VP_DETECT_MODEL` 指向实际路径
 
-### 2. TensorRT engine 无法加载
+### 9. TensorRT engine 无法加载
 
 `.engine` 文件通常和生成它的 GPU/CUDA/TensorRT 版本强绑定。换机器部署时，如果环境不一致，建议在目标机器重新导出 engine，或改用 `.pt/.onnx` 并设置 `VP_DETECT_MODEL`。
 
-### 3. 80 端口启动失败
+### 10. LLM 分析不生成
 
-普通用户可能没有权限监听 80 端口。改用：
-
-```bash
-export VP_PORT=5000
-python vp_main.py
-```
-
-Windows PowerShell：
-
-```powershell
-$env:VP_PORT = "5000"
-python vp_main.py
-```
-
-### 4. 前端点击开始后没有画面
-
-检查：
-
-- `rtsp_url` 是否可被服务器机器访问
-- 本地视频路径是否是服务器机器上的路径，不是浏览器电脑上的路径
-- OpenCV 是否能读取该视频/RTSP
-- `video_results/` 目录是否存在且可写
-- 后端控制台和 `vp/*/*.log` 日志
-
-### 5. LLM 分析不生成
-
-如果未设置 `VP_LLM_ENABLE`，或设置为 `false`，这是预期行为：系统会跳过 LLM 分析，但视频检测、快照保存、Web 服务等其他功能仍会继续运行。
-
-需要启用 LLM 分析时，将 `VP_LLM_ENABLE=true`，并检查：
+如果 `VP_LLM_ENABLE=false`，这是预期行为：跳过事件判定与分析，画面与录像仍正常。需要分析时设为 `true`，并检查：
 
 - Ollama 是否正在运行
 - `ollama list` 是否能看到 `VP_OLLAMA_MODEL`
 - `snapshots/` 下是否生成了事件图片
 - `prompt_template/` 下是否有对应类别的 prompt 文件
 
-### 6. Ollama 明明有独立显卡却没走 GPU（分析慢到不可用）
+### 11. Ollama 明明有独立显卡却没走 GPU（分析慢到不可用）
 
 **症状**：`ollama ps` 里 `PROCESSOR` 一列显示 `100% CPU` 或大部分是 CPU；`ollama run` 生成速度只有几到十几 tok/s；`ollama serve` 启动日志里能看到：
 
@@ -352,7 +428,7 @@ Start-Sleep 5
 
 **⚠️ 升级或重装 Ollama 会覆盖 `lib/ollama`、恢复子目录结构，需要再执行一次上面的平铺步骤。**
 
-### 7. 输出视频为空 / 无法播放（OpenH264 加载失败）
+### 12. 输出视频为空 / 无法播放（OpenH264 加载失败）
 
 **症状**：程序看似正常结束、日志打出 `视频写入完成`，但 `video_results/` 里的 mp4 是 0 KB 或损坏；启动日志里能看到：
 
@@ -379,15 +455,15 @@ Failed to load OpenH264 library: openh264-1.8.0-win64.dll
 
 2. 解压得到 `openh264-1.8.0-win64.dll`（约 825 KB）。
 
-3. 放到 **python.exe 同级目录**（Windows LoadLibrary 最优先扫描的位置）。假设 conda 环境是 `yolox`、位于 `D:\envs\yolox\`：
+3. 放到 **python.exe 同级目录**（Windows LoadLibrary 最优先扫描的位置）。假设 conda 环境是 `minimind`、位于 `D:\anaconda3\envs\minimind\`：
 
    ```powershell
-   Copy-Item .\openh264-1.8.0-win64.dll D:\envs\yolox\
+   Copy-Item .\openh264-1.8.0-win64.dll D:\anaconda3\envs\minimind\
    ```
 
    ⚠️ 放到 `site-packages\cv2\` 目录**无效**（Python 3.8+ DLL 加载策略收紧，那个目录不在搜索路径上）。也可以放到 `C:\Windows\System32\`，但会污染系统，不推荐。
 
-4. 验证：在 yolox 环境下跑
+4. 验证：
 
    ```powershell
    python -c "import cv2, numpy as np; w = cv2.VideoWriter('probe.mp4', cv2.VideoWriter_fourcc(*'avc1'), 30, (320,240)); w.write(np.zeros((240,320,3),dtype=np.uint8)); w.release()"
@@ -399,23 +475,68 @@ Failed to load OpenH264 library: openh264-1.8.0-win64.dll
 
 **opencv-python 版本对应的 openh264 版本**：需要哪个版本以启动日志中报错的文件名为准（如 `openh264-2.3.1-win64.dll` 就下 2.3.1）。
 
+### 13. 跑单元测试报 `No module named tests.test_backend`
+
+直接按文件运行，不要用 `-m unittest`（会被 site-packages 里的同名 `tests` 包挡住）：
+
+```powershell
+python tests/test_backend.py
+```
+
 ## 开发提示
 
-- 主入口：`vp_main.py`
-- Web 应用工厂：`vp/web/app_factory.py`
-- 路由和 Socket.IO 事件：`vp/web/routes.py`
-- 流处理调度：`vp/streaming/service.py`
-- 视觉主管道：`vp/streaming/vision_model.py`
-- 检测模型：`vp/processors/detector.py`
-- 分割模型：`vp/processors/segmentor.py`
-- LLM 分析：`vp/llm/analyzer.py`
+代码分三块：算法侧 `vp/`，后端侧 `backend/`，共享工具 `backend/adapters/`。
+
+### 入口
+
+| 入口 | 作用 |
+| --- | --- |
+| `algo_main.py` | 算法服务启动（FastAPI + uvicorn，单 API 进程） |
+| `backend_main.py` | 后端服务启动（Flask + Socket.IO） |
+| `start.all.ps1` | 一键启动/停止/检查 |
+| `start.local.ps1` | 单服务启动，所有环境变量的唯一来源 |
+
+### 算法侧 `vp/`
+
+| 路径 | 作用 |
+| --- | --- |
+| `vp/api/` | FastAPI 应用、起停流接口、帧 WebSocket、job 注册表 |
+| `vp/streaming/` | 推理流水线、帧消息构造、推流编码 |
+| `vp/processors/` | 检测、分割、OCR |
+| `vp/tracker/` | ByteTrack |
+| `vp/io/` | 视频读写、异步编码、画框 |
+| `vp/locate/` | 像素坐标 → 经纬度 |
+| `vp/streaming/frame_message.py` | 每帧 `items_info` 的组装（后端唯一的数据来源） |
+
+### 后端侧 `backend/`
+
+| 路径 | 作用 |
+| --- | --- |
+| `backend/api/routes.py` | 全部 REST 接口 + Socket.IO 事件 |
+| `backend/streaming/manager.py` | 起流/停流/终态/断连全流程 |
+| `backend/streaming/job.py` | 单路流状态机 + 帧管道 |
+| `backend/algo/client.py` | 算法服务客户端（HTTP 控制面 + WS 数据面） |
+| `backend/capture/grabber.py` | ffmpeg 拉流 → 环形缓冲，供截图取帧 |
+| `backend/capture/recorder.py` | 录像与结果目录清理 |
+| `backend/events/judge.py` / `store.py` | 事件判定 / 截图落盘入库 |
+| `backend/analysis/worker.py` | 停流后调 `/v1/analyze` 并回填 |
+| `backend/db/` | 数据库（表结构、查询、巡检区间） |
+| `backend/llm/qa.py` | 历史数据问答 |
+| `backend/adapters/` | 唯一允许 `import vp.*` 的地方（logging / markdown / media） |
+
+依赖方向单向：`api → streaming → {algo, capture, events, analysis} → db · llm → adapters → vp`。反方向不允许；接口层不写业务规则，业务层不 import flask。
 
 ## 部署检查清单
 
-- [ ] Python 虚拟环境已创建并安装依赖
+- [ ] conda 环境已创建并安装 `requirements-algo.txt`
+- [ ] `ALGO_API_KEY` 与 `BE_ALGO_API_KEY` 已设置且一致
+- [ ] `RTSP_PUSH_BASE` 指向真实可用的 MediaMTX
 - [ ] 检测模型路径存在，`VP_DETECT_MODEL` 配置正确
 - [ ] 如需分割，`VP_SEG_MODEL` 配置正确
+- [ ] FFmpeg 在 PATH 中，或 `BE_FFMPEG_BIN` 已指定
+- [ ] MediaMTX 已在 8554/8888 监听
 - [ ] Ollama 已启动，模型已拉取
 - [ ] `video_results/`、`snapshots/`、`img_for_analyze/` 目录存在
-- [ ] 服务端机器能访问 RTSP/视频路径
-- [ ] 端口未被占用，必要时设置 `VP_PORT=5000`
+- [ ] 服务端机器能访问无人机 RTSP
+- [ ] 端口 8000 / 8080 / 8554 / 8888 未被占用
+- [ ] 后端启动日志中 `'torch' in sys.modules = False`
