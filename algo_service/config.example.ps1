@@ -39,10 +39,6 @@ $env:VP_MAX_STREAMS = "4"
 # 4 个 worker 同时冷启动时加载 torch+OCR 可能超过默认 12s，本机调大避免重启风暴
 $env:VP_WORKER_HB_TIMEOUT = "40"
 
-# ------------------------- 本地联调 -------------------------
-# 本地模拟遥测（真机数据优先）；不需要时留空
-$env:VP_MOCK_TELEMETRY = "vp/locate/mock_example.json"
-
 # ------------------------- Python 解释器 -------------------------
 # 优先绝对路径，找不到才退回 conda run（conda 没 init 时 activate 会报错）
 $AlgoPython = "D:\anaconda3\envs\minimind\python.exe"

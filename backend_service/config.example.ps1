@@ -41,6 +41,14 @@ $env:BE_SFTP_USERNAME = ""
 $env:BE_SFTP_PASSWORD = ""                     # 明文存在本文件；config.local.ps1 不进 Git
 $env:BE_SFTP_REMOTE_DIR = "/home/uav/video"
 
+# ------------------------- GPS 位置模拟（可选） -------------------------
+# 没真机时让后端自己生成遥测，走与前端完全相同的链路（前端照样收到 drone_position，
+# 算法照样从 /v1/streams/{job_id}/telemetry 拿到坐标）。
+# 值 = JSON 文件路径（相对后端服务根）或内联 JSON 字符串；留空 = 不模拟。
+# 参数：dock_lat / dock_lon / dock_alt / flight_alt / speed_mps / heading_deg /
+#       pitch_deg / total_zoom / height_bias
+$env:BE_MOCK_TELEMETRY = "mock_example.json"
+
 # ------------------------- Python 解释器 -------------------------
 $BackendPython = "D:\anaconda3\envs\minimind\python.exe"
 $BackendCondaEnv = "minimind"

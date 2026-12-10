@@ -15,7 +15,6 @@ import queue
 import threading
 import time
 
-from vp.locate.mock_telemetry import apply_mock_from_env
 from vp.locate.telemetry import apply_real_telemetry
 from vp.logging_config import setup_logger
 from vp.streaming.sink import FrameSink, LegacySocketSink
@@ -170,10 +169,6 @@ def register_stream(service, params):
         'task_name': params.get('task_name'),
     }
     service.active_streams[cid] = st
-    try:
-        apply_mock_from_env(service, cid)
-    except Exception as error:
-        logger.warning("[mock] worker 模拟遥测注入失败: %s", error)
     return st
 
 

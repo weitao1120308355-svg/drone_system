@@ -508,13 +508,6 @@ class VisionModel:
                     results = result_data['result']
                     frame_idx = result_data['frame_idx']
 
-                    # 本地 mock 遥测：按 frame_idx 推进轨迹、刷新 drone_info；未启用时无副作用
-                    try:
-                        from vp.locate import mock_telemetry as _mock_tel
-                        _mock_tel.update_frame(self.stream_service, self.client_id, frame_idx)  #更新位置信息
-                    except Exception as e:
-                        logger.debug("mock 遥测逐帧刷新跳过: %s", e)
-
                     frame = results.orig_img
 
                     if post_process_loops == 0:

@@ -17,10 +17,10 @@
   由这里解析后入库（`backend/analysis/worker.py`）。
 - **录像存储与上传**：算法只产出 mp4，存哪、传哪由后端决定。
 
-硬规矩（可直接用命令自检）：
+硬规矩（可直接用命令自检）。必须扫整个服务目录，只查 backend/ 会漏掉 tools/、tests/：
 
-    grep -rnE "^\\s*(from vp|import vp)" backend/ backend_main.py      # 必须为空
-    grep -rnE "^\\s*(from backend|import backend)" vp/ algo_main.py    # 必须为空
+    grep -rnE "^\\s*(from vp|import vp)" backend_service --include=*.py        # 必须为空
+    grep -rnE "^\\s*(from backend|import backend)" algo_service --include=*.py  # 必须为空
 """
 
 __all__ = ['logging', 'markdown', 'mediamtx', 'trans_video']

@@ -6,14 +6,14 @@
   - Xw = 航向右侧（米）
   - Yw = 机头前方（米）
 
-因此转换每帧遥测必须额外提供 3 个字段（老遥测里没有，本地用 mock_telemetry 模拟）：
+因此转换每帧遥测必须额外提供 3 个字段（老遥测里没有）：
   drone_info["lat"]     无人机纬度 (WGS84, 度)
   drone_info["lon"]     无人机经度 (WGS84, 度)
   drone_info["alt"]     无人机海拔 (MSL, 米)      可选；缺省时经纬度仍可用，alt_m 为 None
   drone_info["heading"] 航向角 (度, 0=正北, 顺时针为正, 即朝东=90)
 
-真实数据来源：DJI 云 API / Dock SDK 逐帧推送的位置+姿态。
-本地模拟来源：vp/locate/mock_telemetry.py
+数据来源：后端推来的遥测（POST /v1/streams/{job_id}/telemetry）。
+后端没有真机时自己生成模拟遥测，算法侧不模拟。
 """
 
 import math

@@ -531,11 +531,12 @@ drone_system/
 └── README.md
 ```
 
-两个服务互不 import，可以用两条命令自检（都应为空）：
+两个服务互不 import，可以用两条命令自检（都应为空）。注意要扫**整个服务目录**，
+只查 `backend/` 会漏掉 `tools/`、`tests/` 里的脚本：
 
 ```bash
-grep -rnE "^\s*(from vp|import vp)" backend_service/backend backend_service/backend_main.py
-grep -rnE "^\s*(from backend|import backend)" algo_service/vp algo_service/algo_main.py
+grep -rnE "^\s*(from vp|import vp)" backend_service --include=*.py
+grep -rnE "^\s*(from backend|import backend)" algo_service --include=*.py
 ```
 
 ### 入口

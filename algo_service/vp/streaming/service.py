@@ -1,23 +1,20 @@
 """
 StreamService - 流媒体服务
 
-两种用法：
-  1) 旧单体（vp_main.py）：StreamService() 默认构造，注入 socketio 后
-     输出走 LegacySocketSink，行为与改造前一致。
-  2) 算法服务（algo_main.py）：StreamService(with_analyzer=False, algo_mode=True)，
-     不建 LLM_Analyzer、不写本地视频、不截图、不碰数据库；
-     由 bootstrap() 启动 worker 进程池，输出走注入的 sink（HubSink / WorkerQueueSink）。
+算法服务（algo_main.py）用 StreamService(with_analyzer=False, algo_mode=True)：
+不建 LLM_Analyzer、不写本地视频、不截图、不碰数据库、不推前端事件；
+由 bootstrap() 启动 worker 进程池，输出走注入的 sink（HubSink / WorkerQueueSink）。
+
+旧单体（vp_main.py）已删除，这里不再保留 socketio 注入入口。
 """
 
 import os
 import threading
 import time
 
-from vp.locate.mock_telemetry import apply_mock_from_env
 from vp.locate.telemetry import apply_real_telemetry
 from vp.logging_config import setup_logger
 from vp.streaming.builder import build_vision_model
-from vp.streaming.sink import LegacySocketSink
 
 logger = setup_logger()
 
@@ -69,18 +66,11 @@ class StreamService:
         self._pool_handlers = None
 
     # ------------------------------------------------------------ 启动 / 关闭
-    def set_socketio(self, socketio):
-        """旧单体：注入 socketio 实例，并（多进程时）拉起 worker 池。"""
-        self._socketio = socketio
-        self.sink = LegacySocketSink(lambda: self._socketio)
-        if self.pool is None and self.worker_procs > 1:
-            self._init_pool()
-
     def bootstrap(self):
-        """算法服务：不依赖 socketio 也要把进程池拉起来。
+        """算法服务：把进程池拉起来。
 
-        如果不单独提供这个方法，池只会在 set_socketio() 里初始化，
-        算法服务没有 socketio → 进程池永远不启动，静默退化成单进程。
+        旧单体靠 set_socketio() 顺带初始化进程池，算法服务没有 socketio，
+        不单独提供这个方法的话池永远不启动，会静默退化成单进程。
         """
         if self.pool is not None:
             return
@@ -202,12 +192,6 @@ class StreamService:
 
         thread = threading.Thread(target=self._process_rtsp_stream, args=(params,), daemon=True)
         st['thread'] = thread
-
-        # 本地模拟遥测：设置了 VP_MOCK_TELEMETRY 时覆盖默认 drone_info；真机遥测优先
-        try:
-            apply_mock_from_env(self, cid)
-        except Exception as e:
-            logger.warning("[mock] 模拟遥测注入失败: %s", e)
         thread.start()
         return 'inline'
 
@@ -326,11 +310,9 @@ class StreamService:
         logger.info("当前推理视频流数量: %d", len(self.active_streams))
 
     def drone_info(self, data, client_id):
-        # 算法服务不推 drone_position（调用方自己持有遥测），只有旧单体才 publish
-        updated = apply_real_telemetry(self, client_id, data,
-                                       publish=self.pool is None and not self.algo_mode)
+        updated = apply_real_telemetry(self, client_id, data)
         if updated and self.pool is not None:
-            # worker 统一处理定位、模拟切换，保持同一连接的发包顺序。
+            # worker 统一处理定位，保持同一连接的发包顺序。
             self.pool.drone_info(client_id, data)
 
     def stop_stream(self, client_id, job_id=None):

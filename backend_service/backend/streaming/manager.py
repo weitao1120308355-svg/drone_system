@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from backend.core.logging import setup_logger
 
-from backend.streaming import telemetry
+from backend.streaming import telemetry, mock_telemetry
 from backend.algo.client import AlgoError
 from backend.config import (DEFAULT_DEVICE_ID, DEFAULT_HEIGHT_BIAS, DEFAULT_TASK_NAME,
                             DEFAULT_ZOOM_FACTOR)
@@ -169,6 +169,11 @@ class JobManager:
                    {'client_id': client_id, 'started_at': started_at_str})
         self._algo.subscribe(job_id)
         job.start_pipeline()
+
+        # GPS 位置模拟：没真机时按 BE_MOCK_TELEMETRY 生成遥测，走与前端完全相同的链路
+        mock = mock_telemetry.load_from_env()
+        if mock is not None:
+            mock_telemetry.start_feeder(self, client_id, job, mock)
 
     # ------------------------------------------------------------------ 停流
     def stop(self, client_id, data=None, notify=True, wait_terminal=None):

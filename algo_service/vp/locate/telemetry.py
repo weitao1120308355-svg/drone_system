@@ -1,19 +1,15 @@
-"""本轮巡检遥测的更新和无人机位置推送。"""
+"""本轮巡检遥测的更新。
 
+算法只接收后端推来的遥测（POST /v1/streams/{job_id}/telemetry），
+不做位置模拟、不往前端推位置：这两件事都在后端（backend/streaming/telemetry.py
+与 mock_telemetry.py）。
+"""
 import math
 import threading
-import time
-from datetime import datetime
 
 
-MOCK_KEY = '_mock_telemetry'
 TELEMETRY_LOCK = threading.Lock()
 _FLIGHT_FIELDS = ('horizontalSpeed', 'pitchAngle', 'gPitch', 'relativeAltitude', 'zoom', 'totalZoom')
-_GEO_FIELDS = ('lat', 'lon', 'alt', 'heading')
-
-
-def inspection_started_at(start_time):
-    return datetime.fromtimestamp(start_time).strftime('%Y-%m-%d_%H-%M-%S-%f')
 
 
 def _number(value):
@@ -34,27 +30,11 @@ def _position(data):
     return lat, lon
 
 
-def emit_drone_position(service, client_id, stream, position, *, simulated=False):
-    """只将这一轮的位置发给自己的 Socket.IO 房间。模拟位置最多每秒推送五次。"""
-    socketio = getattr(service, '_socketio', None)
-    if socketio is None or stream['stop_event'].is_set():
-        return
-    now = time.monotonic()
-    if simulated and now - stream.get('_last_position_sent', float('-inf')) < 0.2:
-        return
-    lat, lon = position
-    socketio.emit('drone_position', {
-        'client_id': client_id,
-        'started_at': inspection_started_at(stream['start_time']),
-        'lat': lat,
-        'lon': lon,
-        'simulated': simulated,
-    }, room=client_id)
-    stream['_last_position_sent'] = now
+def apply_real_telemetry(service, client_id, data):
+    """把后端推来的遥测合并进 active_streams[client_id]['drone_info']。
 
-
-def apply_real_telemetry(service, client_id, data, *, publish=True):
-    """保留旧包未提供的飞行参数，有效真机坐标到达后结束本轮模拟。"""
+    只更新这次给了的字段，没给的保留旧值；bool 与非法值忽略。
+    """
     if not isinstance(data, dict):
         return False
     position = _position(data)
@@ -63,9 +43,6 @@ def apply_real_telemetry(service, client_id, data, *, publish=True):
         if not stream or stream['stop_event'].is_set():
             return False
         info = dict(stream['drone_info'])
-        if position and stream.pop(MOCK_KEY, None) is not None:
-            for field in _GEO_FIELDS:
-                info.pop(field, None)
         for field in (*_FLIGHT_FIELDS, 'alt', 'heading'):
             value = _number(data.get(field))
             if value is not None:
@@ -73,6 +50,4 @@ def apply_real_telemetry(service, client_id, data, *, publish=True):
         if position:
             info['lat'], info['lon'] = position
         stream['drone_info'] = info
-        if position and publish:
-            emit_drone_position(service, client_id, stream, position)
     return True

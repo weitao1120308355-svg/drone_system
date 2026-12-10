@@ -41,9 +41,9 @@
 依赖方向：api → streaming → {algo, capture, events, analysis} → db / llm → core
 反方向一律不允许；接口层不写业务逻辑，业务层不 import flask。
 
-两个服务完全独立，代码层面零依赖——两条边界自检都应为空：
-    grep -rn "from vp\\|import vp" backend/ backend_main.py      # 后端不依赖 vp
-    grep -rn "from backend\\|import backend" vp/ algo_main.py   # vp 不依赖后端
+两个服务完全独立，代码层面零依赖——两条边界自检都应为空（扫整个服务目录，别漏 tools/、tests/）：
+    grep -rnE "^\\s*(from vp|import vp)" backend_service --include=*.py        # 后端不依赖 vp
+    grep -rnE "^\\s*(from backend|import backend)" algo_service --include=*.py  # vp 不依赖后端
 
 注意：子包不做 eager re-export，避免 `python -c "import backend"` 时
 把 flask / httpx / sqlalchemy 全部拉进来。需要什么就显式 import 什么。
